@@ -17,7 +17,7 @@ irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension
 
 - Per-chat wallpapers with image or video backgrounds
 - Global chat wallpaper
-- Sidebar wallpaper and tint controls
+- Sidebar wallpaper (image or video) with tint and blur controls
 - Incoming and outgoing message bubble colours
 - Bubble opacity and optional blur/glass effect
 - Font family and font size controls
@@ -29,7 +29,7 @@ irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension
 ### Easy Windows Install
 
 1. Download or clone this repository.
-2. Run `install-whatsapp-themes.bat`.
+2. Run `install.bat`.
 3. Pick the folder where the unpacked extension should be installed.
 4. In Chrome, open `chrome://extensions`.
 5. Enable `Developer mode`.
@@ -51,26 +51,36 @@ The installer also opens a `HOW-TO-INSTALL.txt` file with these steps.
 
 Open the extension popup to configure global theme settings. For per-chat wallpapers and bubble overrides, open a WhatsApp Web chat, click the chat menu, and choose `Chat Wallpaper`.
 
+## How wallpapers are rendered
+
+All wallpapers — main chat and sidebar, image and video alike — are injected as a **dedicated element** placed behind WhatsApp's content, which is then made transparent by an injected stylesheet.
+
+This is deliberate: painting an image onto WhatsApp's own containers via `background-image` does not survive `background-image: none !important` rules (whether from WhatsApp's stylesheet or the extension's own transparency CSS, which must reset those same containers). That conflict is what once made sidebar image wallpapers invisible while videos — which always used a dedicated element — kept working. A dedicated element has no such rules targeting it, so it is immune by construction.
+
 ## Notes
 
-- Large video wallpapers can temporarily increase memory usage while Chrome decodes and buffers them.
+- Wallpapers are stored as base64 data URLs in `chrome.storage.local` (the `unlimitedStorage` permission covers large videos). Large videos still increase memory usage while Chrome decodes them.
 - Chrome may pause background videos to save power when the tab is hidden or inactive.
-- If WhatsApp Web changes its internal DOM, bubble styling may need selector updates.
+- If WhatsApp Web changes its internal DOM, styling may need selector updates. Selectors in `content.js` (`SEL`) list the historical `data-testid` first with a structural fallback inside `:is()`.
+
+## Troubleshooting
+
+- **Nothing applies after updating the extension:** refresh the WhatsApp Web tab. After an extension reload, the old content script in an already-open tab is orphaned and can no longer talk to the extension.
+- **Something stopped styling after a WhatsApp update:** open DevTools on WhatsApp Web, switch the console context dropdown from "top" to "WhatsApp Themes", and check for warnings. For bubbles, run `waThemesDebugBubbles()` in that same context to see what the extension detects.
+- **Verbose logs:** set `DEBUG = true` at the top of `content.js` (and `WA_DEBUG = true` in `shared-utils.js`), then reload the extension and refresh the tab.
 
 ## Development
 
 The extension is a Manifest V3 Chrome extension. Main files:
 
-- `manifest.json`
-- `popup.html`
-- `popup.css`
-- `popup.js`
-- `content.js`
-- `video-utils.js`
-- `background.js`
+- `manifest.json` — permissions, content scripts, popup, icons
+- `popup.html` / `popup.css` / `popup.js` — global theme settings UI
+- `content.js` — everything injected into WhatsApp Web: wallpapers, bubble/card stamping, chat detection, per-chat modal
+- `shared-utils.js` — helpers shared by the popup and the content script (loaded first in both contexts)
+- `background.js` — placeholder service worker
 
-Run a syntax check for the main content script with:
+Run a syntax check on the scripts with:
 
 ```powershell
-node --check content.js
+node --check content.js; node --check popup.js; node --check shared-utils.js
 ```

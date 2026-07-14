@@ -1,5 +1,7 @@
 // =============================================================================
 // WhatsApp Themes - popup.js
+// Depends on shared-utils.js (loaded first in popup.html) for: waLog,
+// hexToRgba, base64ToBlob, readFileAsDataURL, notifyWhatsAppTabs.
 // =============================================================================
 
 const DEFAULTS = {
@@ -44,18 +46,18 @@ let pendingSidebarWp = null;
 const popupObjectUrls = [];
 
 document.addEventListener("DOMContentLoaded", async () => {
-  console.log("[WA Themes] Popup opened");
+  waLog("Popup opened");
   await loadAll();
   await renderSettings();
   setupTabs();
   setupListeners();
   loadCurrentChat();
   renderChatList();
-  console.log("[WA Themes] Popup initialized");
+  waLog("Popup initialized");
 });
 
 window.addEventListener("unload", () => {
-  console.log("[WA Themes] Popup closing, revoking object URLs");
+  waLog("Popup closing, revoking object URLs");
   popupObjectUrls.forEach((u) => URL.revokeObjectURL(u));
 });
 
@@ -64,7 +66,7 @@ async function loadAll() {
     chrome.storage.local.get(["globalSettings", "chatWallpapers"], (result) => {
       settings = Object.assign({ ...DEFAULTS }, result.globalSettings || {});
       chatSettings = result.chatWallpapers || {};
-      console.log("[WA Themes] Loaded settings from storage:", {
+      waLog("Loaded settings from storage:", {
         hasGlobalSettings: !!result.globalSettings,
         hasChatSettings: !!result.chatWallpapers,
       });
@@ -74,42 +76,23 @@ async function loadAll() {
 }
 
 async function saveSettings() {
-  console.log("[WA Themes] Saving global settings");
+  waLog("Saving global settings");
   await chrome.storage.local.set({ globalSettings: settings });
 }
 
 async function saveChatSettings() {
-  console.log("[WA Themes] Saving chat settings");
+  waLog("Saving chat settings");
   await chrome.storage.local.set({ chatWallpapers: chatSettings });
 }
 
 function makeAndTrackObjectUrl(blob) {
   const url = URL.createObjectURL(blob);
   popupObjectUrls.push(url);
-  console.log("[WA Themes] Created and tracked object URL");
   return url;
 }
 
-function base64ToBlob(dataUrl, fallbackMime = "video/mp4") {
-  const parts = dataUrl.split(",");
-  const mime = (parts[0].match(/:(.*?);/) || [])[1] || fallbackMime;
-  const bstr = atob(parts[1]);
-  const u8 = new Uint8Array(bstr.length);
-  for (let i = 0; i < bstr.length; i++) u8[i] = bstr.charCodeAt(i);
-  return new Blob([u8], { type: mime });
-}
-
-async function readFileAsDataURL(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => resolve(e.target.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
 async function renderSettings() {
-  console.log("[WA Themes] Rendering settings");
+  waLog("Rendering settings");
   const s = settings;
   chk("enabled", s.enabled !== false);
   val("outBubbleColor", s.outBubbleColor || DEFAULTS.outBubbleColor);
@@ -170,7 +153,7 @@ async function renderSettings() {
 }
 
 function readSettingsFromUI() {
-  console.log("[WA Themes] Reading settings from UI");
+  waLog("Reading settings from UI");
   const wpBlur = g("globalWpBlur").checked;
 
   let globalWallpaper = settings.globalWallpaper || null;
@@ -222,7 +205,7 @@ function readSettingsFromUI() {
     navStripBlur: parseInt(getVal("navStripBlur")),
   };
   
-  console.log("[WA Themes] Read settings from UI:", uiSettings);
+  waLog("Read settings from UI:", uiSettings);
   
   return uiSettings;
 }
@@ -243,7 +226,7 @@ function setupTabs() {
 }
 
 function setupListeners() {
-  console.log("[WA Themes] Setting up listeners");
+  waLog("Setting up listeners");
   liveRange("outBubbleOpacity", "outOpacityVal");
   liveRange("inBubbleOpacity", "inOpacityVal");
   liveRange("blurIntensity", "blurVal");
@@ -325,7 +308,7 @@ function setupListeners() {
 }
 
 async function applyAndNotify() {
-  console.log("[WA Themes] Applying and notifying");
+  waLog("Applying and notifying");
   settings = readSettingsFromUI();
   pendingGlobalWp = null;
   pendingSidebarWp = null;
@@ -333,7 +316,7 @@ async function applyAndNotify() {
   try {
     await saveSettings();
     const tabCount = await notifyWhatsAppTabs();
-    console.log(`[WA Themes] Applied successfully, notified ${tabCount} tabs`);
+    waLog(`Applied successfully, notified ${tabCount} tabs`);
     showPopupStatus(tabCount ? "✓ Applied!" : "✓ Saved (open WhatsApp Web)", false);
   } catch (e) {
     console.error("[WA Themes] Save/notify failed:", e);
@@ -353,10 +336,6 @@ function showPopupStatus(text, isError) {
   }, 1800);
 }
 
-async function notifyContentScript() {
-  return notifyWhatsAppTabs();
-}
-
 async function loadCurrentChat() {
   const label = g("currentChatLabel");
   try {
@@ -370,7 +349,7 @@ async function loadCurrentChat() {
 }
 
 function renderChatList() {
-  console.log("[WA Themes] Rendering chat list");
+  waLog("Rendering chat list");
   const container = g("chat-list-container");
   const entries = Object.entries(chatSettings);
 
@@ -497,12 +476,4 @@ function liveRange(rangeId, labelId) {
   el.addEventListener("input", (e) => {
     if (g(labelId)) g(labelId).textContent = e.target.value;
   });
-}
-function hexToRgba(hex, a) {
-  hex = hex.replace("#", "");
-  if (hex.length === 3) hex = hex.split("").map((c) => c + c).join("");
-  const r = parseInt(hex.slice(0, 2), 16);
-  const gg = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-  return `rgba(${r},${gg},${b},${a})`;
 }

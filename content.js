@@ -1,30 +1,40 @@
 // =============================================================================
 // WhatsApp Themes - content.js
+// Depends on shared-utils.js (loaded first via manifest.json) for:
+// hexToRgba, readFileAsDataURL.
 // =============================================================================
-console.log('[WA Themes] ✅ content.js loaded at', new Date().toISOString());
+console.info('[WA Themes] content.js loaded at', new Date().toISOString());
+
+// Set to true for verbose diagnostics (warnings/errors always log).
+const DEBUG = false;
+const log = (...a) => { if (DEBUG) console.log('[WA Themes]', ...a); };
+const warn = (...a) => console.warn('[WA Themes]', ...a);
+const error = (...a) => console.error('[WA Themes]', ...a);
 
 // ---------------------------------------------------------------------------
 // SELECTORS
+//
+// WhatsApp has been steadily removing data-testid attributes, so each
+// selector lists the historical testid first and a structural fallback
+// inside :is(), which works both in querySelector and in generated CSS.
 // ---------------------------------------------------------------------------
 const SEL = {
   main: '#main',
   chatBg: '[data-testid="conversation-background-default_chat_wallpaper"]',
-  chatPanel: '[data-testid="conversation-panel-body"]',
-  header: '[data-testid="conversation-header"]',
-  chatlistHeader: '[data-testid="chatlist-header"]',
-  chatTitle: '[data-testid="conversation-info-header-chat-title"]',
-  menuBtn: '[data-testid="conversation-header"] [aria-label="Menu"][data-tab="6"]',
+  chatPanel: ':is([data-testid="conversation-panel-body"], #main)',
+  header: ':is([data-testid="conversation-header"], #main header)',
+  chatlistHeader: ':is([data-testid="chatlist-header"], #side header)',
+  chatTitle: ':is([data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"])',
   dropdownMenu: '[role="menu"]',
   sidebarFull: '#side',
   leftPanel: '#pane-side',
   chatList: '[data-testid="chat-list"]',
-  chatListItem: '[data-testid="cell-frame-container"]',
+  chatListItem: ':is([data-testid="cell-frame-container"], #pane-side [role="listitem"])',
   // Try multiple bubble selectors!
   bubbleSelectors: [
     '.message-out', '.message-in',
     'div[data-testid="msg-container"]'
   ],
-  bubbleBg: '._amk6',
 };
 
 // ---------------------------------------------------------------------------
@@ -46,18 +56,18 @@ let sidebarContainerEl = null;
 // HELPERS - WAIT FOR ELEMENTS
 // ---------------------------------------------------------------------------
 async function waitForElement(selector, timeout = 30000) {
-  console.log(`[WA Themes] Waiting for element: ${selector}`);
+  log(`Waiting for element: ${selector}`);
   return new Promise((resolve, reject) => {
     const el = document.querySelector(selector);
     if (el) {
-      console.log(`[WA Themes] Found element immediately: ${selector}`);
+      log(`Found element immediately: ${selector}`);
       return resolve(el);
     }
 
     const observer = new MutationObserver((mutations, obs) => {
       const el = document.querySelector(selector);
       if (el) {
-        console.log(`[WA Themes] Found element after waiting: ${selector}`);
+        log(`Found element after waiting: ${selector}`);
         obs.disconnect();
         resolve(el);
       }
@@ -70,7 +80,7 @@ async function waitForElement(selector, timeout = 30000) {
 
     setTimeout(() => {
       observer.disconnect();
-      console.warn(`[WA Themes] Timed out waiting for element: ${selector}`);
+      warn(`Timed out waiting for element: ${selector}`);
       resolve(null);
     }, timeout);
   });
@@ -80,7 +90,7 @@ async function waitForElement(selector, timeout = 30000) {
 // DEFAULTS
 // ---------------------------------------------------------------------------
 function getDefaults() {
-  console.log('[WA Themes] Loading default settings');
+  log('Loading default settings');
   return {
     enabled: true,
     outBubbleColor: '#144d37',
@@ -116,53 +126,35 @@ function getDefaults() {
 }
 
 // ---------------------------------------------------------------------------
-// UTILITY
+// UTILITY (hexToRgba and readFileAsDataURL come from shared-utils.js)
 // ---------------------------------------------------------------------------
-function hexToRgba(hex, alpha) {
-  hex = hex.replace('#', '');
-  if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-  return `rgba(${r},${g},${b},${alpha})`;
-}
-
 function escapeHTML(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function base64ToBlob(dataUrl, fallbackMime) {
-  const parts = dataUrl.split(',');
-  const mime = (parts[0].match(/:(.*?);/) || [])[1] || fallbackMime;
-  const bstr = atob(parts[1]);
-  const u8 = new Uint8Array(bstr.length);
-  for (let i = 0; i < bstr.length; i++) u8[i] = bstr.charCodeAt(i);
-  return new Blob([u8], { type: mime });
 }
 
 // ---------------------------------------------------------------------------
 // VIDEO EVENT HANDLERS
 // ---------------------------------------------------------------------------
 function attachVideoHandlers(videoEl, dataUrl, slot = 'default') {
-  console.log(`[WA Themes] Attaching video handlers for slot: ${slot}`);
+  log(`Attaching video handlers for slot: ${slot}`);
   videoEl.addEventListener('ended', () => {
-    console.log(`[WA Themes] Video ended, restarting (slot: ${slot})`);
+    log(`Video ended, restarting (slot: ${slot})`);
     videoEl.currentTime = 0;
-    videoEl.play().catch((e) => console.warn(`[WA Themes] Video play failed (ended):`, e));
+    videoEl.play().catch((e) => warn(`Video play failed (ended):`, e));
   });
 
   videoEl.addEventListener('stalled', () => {
-    console.log(`[WA Themes] Video stalled, reloading (slot: ${slot})`);
+    log(`Video stalled, reloading (slot: ${slot})`);
     videoEl.load();
-    videoEl.play().catch((e) => console.warn(`[WA Themes] Video play failed (stalled):`, e));
+    videoEl.play().catch((e) => warn(`Video play failed (stalled):`, e));
   });
 
   videoEl.addEventListener('error', () => {
-    console.error(`[WA Themes] Video error, retrying in 1s (slot: ${slot})`);
+    error(`Video error, retrying in 1s (slot: ${slot})`);
     setTimeout(() => {
       videoEl.src = dataUrl;
       videoEl.load();
-      videoEl.play().catch((e) => console.warn(`[WA Themes] Video play failed (error):`, e));
+      videoEl.play().catch((e) => warn(`Video play failed (error):`, e));
     }, 1000);
   });
 }
@@ -171,13 +163,14 @@ function attachVideoHandlers(videoEl, dataUrl, slot = 'default') {
 // STORAGE
 // ---------------------------------------------------------------------------
 async function loadStorage() {
-  console.log('[WA Themes] Loading storage');
+  log('Loading storage');
   return new Promise((resolve) => {
     chrome.storage.local.get(['globalSettings', 'chatWallpapers'], (result) => {
       globalSettings = Object.assign(getDefaults(), result.globalSettings || {});
       chatSettings = result.chatWallpapers || {};
-      console.log('[WA Themes] FULL globalSettings loaded:', globalSettings);
-      console.log('[WA Themes] Storage loaded summary:', {
+      // Never log the full settings objects: wallpapers are stored inside
+      // them as base64 data URLs and can be many megabytes.
+      log('Storage loaded summary:', {
         hasGlobalSettings: !!result.globalSettings,
         hasChatSettings: !!result.chatWallpapers,
         globalWallpaperType: globalSettings.globalWallpaper?.type,
@@ -189,13 +182,13 @@ async function loadStorage() {
 }
 
 async function persistChatSettings(chatName, data) {
-  console.log(`[WA Themes] Persisting chat settings for: ${chatName}`);
+  log(`Persisting chat settings for: ${chatName}`);
   chatSettings[chatName] = data;
   return chrome.storage.local.set({ chatWallpapers: chatSettings });
 }
 
 async function deleteChatSettings(chatName) {
-  console.log(`[WA Themes] Deleting chat settings for: ${chatName}`);
+  log(`Deleting chat settings for: ${chatName}`);
   delete chatSettings[chatName];
   return chrome.storage.local.set({ chatWallpapers: chatSettings });
 }
@@ -204,16 +197,16 @@ async function deleteChatSettings(chatName) {
 // GLOBAL CSS
 // ---------------------------------------------------------------------------
 function applyGlobalCSS() {
-  console.log('[WA Themes] Applying global CSS, enabled:', globalSettings.enabled);
+  log('Applying global CSS, enabled:', globalSettings.enabled);
   if (!styleEl) {
     styleEl = document.createElement('style');
     styleEl.id = 'wa-theme-global-style';
     document.head.appendChild(styleEl);
-    console.log('[WA Themes] Created style element:', styleEl.id);
+    log('Created style element:', styleEl.id);
   }
   if (!globalSettings.enabled) {
     styleEl.textContent = '';
-    console.log('[WA Themes] Cleared CSS (disabled)');
+    log('Cleared CSS (disabled)');
     return;
   }
 
@@ -299,7 +292,7 @@ function applyGlobalCSS() {
   }
 
   styleEl.textContent = css;
-  console.log('[WA Themes] Global CSS applied');
+  log('Global CSS applied');
 }
 
 // ---------------------------------------------------------------------------
@@ -317,15 +310,8 @@ function resolvedBubbleSettings(isOut) {
     ?? (isOut ? gs.blurOutBubble : gs.blurInBubble) ?? false;
   const blurPx = cs?.bubbleBlurIntensity ?? gs.blurIntensity ?? 8;
   
-  console.log(`[WA Themes] resolvedBubbleSettings (isOut=${isOut})`, {
-    cs,
-    gs,
-    colour,
-    opacity,
-    doBlur,
-    blurPx
-  });
-  
+  log(`resolvedBubbleSettings (isOut=${isOut})`, { colour, opacity, doBlur, blurPx });
+
   return { colour, opacity, doBlur, blurPx };
 }
 
@@ -357,7 +343,7 @@ function bubbleDirection(bubbleEl) {
       const bubbleCenter = bubbleRect.left + (bubbleRect.width / 2);
       const panelCenter = panelRect.left + (panelRect.width / 2);
       const direction = bubbleCenter >= panelCenter ? 'out' : 'in';
-      console.log('[WA Themes] Bubble direction inferred from geometry:', {
+      log('Bubble direction inferred from geometry:', {
         direction,
         bubbleCenter: Math.round(bubbleCenter),
         panelCenter: Math.round(panelCenter),
@@ -388,63 +374,56 @@ function removeStyleIfPresent(el, prop) {
 }
 
 function findBubbleBgEl(bubbleEl) {
-  console.log('[WA Themes] findBubbleBgEl starting for bubble:', bubbleEl);
-  console.log('[WA Themes] bubbleEl innerHTML:', bubbleEl.innerHTML.slice(0, 500));
-
   // Prefer known WhatsApp bubble-surface classes even when their native
   // background is transparent after WA updates or wallpaper changes.
   for (const sel of BUBBLE_BG_SELECTORS) {
     const el = bubbleEl.querySelector(sel);
     if (el) {
       const bg = getComputedStyle(el).backgroundColor;
-      console.log(`[WA Themes] Found bgEl using known selector ${sel}; current background: ${bg}`, el);
+      log(`Found bgEl using known selector ${sel}; current background: ${bg}`, el);
       return el;
     }
   }
   
-  // Try multiple known selectors in order of preference!
+  // Fallback: any descendant that already paints a background. (The known
+  // class names above were already tried, so only generic selectors here.)
   const possibleSelectors = [
-    '._amk6',
-    '._amkg',
-    '._amj3',
-    '._1cop_', // another WhatsApp class
-    '._1JnK5', // another one
     'div[role="row"]',
     'div[role="gridcell"]',
     'div'
   ];
-  
+
   for (const sel of possibleSelectors) {
     const el = bubbleEl.querySelector(sel);
     if (el) {
       const bg = getComputedStyle(el).backgroundColor;
-      console.log(`[WA Themes] Checking selector ${sel} → el background color: ${bg}`, el);
+      log(`Checking selector ${sel} → el background color: ${bg}`, el);
       if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
-        console.log('[WA Themes] Found bgEl using:', sel);
+        log('Found bgEl using:', sel);
         return el;
       }
     }
   }
-  console.warn('[WA Themes] Could NOT find bubbleBgEl for:', bubbleEl);
+  warn('Could NOT find bubbleBgEl for:', bubbleEl);
   return null;
 }
 
 function stampBubbleColour(bubbleEl) {
-  console.log('[WA Themes] stampBubbleColour called for:', bubbleEl);
+  log('stampBubbleColour called for:', bubbleEl);
   if (!globalSettings.enabled) {
-    console.log('[WA Themes] stampBubbleColour skipped (extension disabled)');
+    log('stampBubbleColour skipped (extension disabled)');
     return;
   }
   const direction = bubbleDirection(bubbleEl);
   if (direction === 'unknown') {
-    console.warn('[WA Themes] Unknown bubble direction, skipping:', bubbleEl);
+    warn('Unknown bubble direction, skipping:', bubbleEl);
     return;
   }
   const isOut = direction === 'out';
   const { colour, opacity, doBlur, blurPx } = resolvedBubbleSettings(isOut);
-  console.log('[WA Themes] bubble settings:', { direction, isOut, colour, opacity, doBlur, blurPx });
+  log('bubble settings:', { direction, isOut, colour, opacity, doBlur, blurPx });
   if (!colour) {
-    console.warn('[WA Themes] No colour provided, skipping');
+    warn('No colour provided, skipping');
     return;
   }
   const bgEl = findBubbleBgEl(bubbleEl);
@@ -455,7 +434,7 @@ function stampBubbleColour(bubbleEl) {
     const blurValue = `blur(${blurPx}px)`;
     const changedBlur = setImportantStyleIfChanged(bgEl, 'backdrop-filter', blurValue);
     const changedWebkitBlur = setImportantStyleIfChanged(bgEl, '-webkit-backdrop-filter', blurValue);
-    console.log('[WA Themes] Bubble style applied:', {
+    log('Bubble style applied:', {
       bgEl,
       direction,
       rgba,
@@ -466,7 +445,7 @@ function stampBubbleColour(bubbleEl) {
   } else {
     const removedBlur = removeStyleIfPresent(bgEl, 'backdrop-filter');
     const removedWebkitBlur = removeStyleIfPresent(bgEl, '-webkit-backdrop-filter');
-    console.log('[WA Themes] Bubble style applied:', {
+    log('Bubble style applied:', {
       bgEl,
       direction,
       rgba,
@@ -477,6 +456,9 @@ function stampBubbleColour(bubbleEl) {
   }
 }
 
+// Manual diagnostic: run waThemesDebugBubbles() from DevTools. Content
+// scripts live in an isolated world, so first switch the console context
+// dropdown (top-left of the Console panel) from "top" to "WhatsApp Themes".
 window.waThemesDebugBubbles = function waThemesDebugBubbles(limit = 12) {
   const selector = SEL.bubbleSelectors.join(',');
   const bubbles = Array.from(document.querySelectorAll(selector)).slice(-limit);
@@ -499,18 +481,17 @@ window.waThemesDebugBubbles = function waThemesDebugBubbles(limit = 12) {
     };
   });
   console.table(summary);
-  console.log('[WA Themes] Bubble debug summary:', summary);
   return summary;
 };
 
 function stampAllVisibleBubbles() {
-  console.log('[WA Themes] Stamping all visible bubbles with selectors:', SEL.bubbleSelectors);
+  log('Stamping all visible bubbles with selectors:', SEL.bubbleSelectors);
   const selector = SEL.bubbleSelectors.join(',');
   document.querySelectorAll(selector).forEach(stampBubbleColour);
 }
 
 function setupBubbleObserver() {
-  console.log('[WA Themes] Setting up bubble observer with selectors:', SEL.bubbleSelectors);
+  log('Setting up bubble observer with selectors:', SEL.bubbleSelectors);
   if (bubbleObserver) {
     bubbleObserver.disconnect();
     bubbleObserver = null;
@@ -569,12 +550,12 @@ function stampChatCard(el) {
 }
 
 function stampAllChatCards() {
-  console.log('[WA Themes] Stamping all chat cards');
+  log('Stamping all chat cards');
   document.querySelectorAll(SEL.chatListItem).forEach(stampChatCard);
 }
 
 function setupChatCardObserver() {
-  console.log('[WA Themes] Setting up chat card observer');
+  log('Setting up chat card observer');
   if (chatCardObserver) {
     chatCardObserver.disconnect();
     chatCardObserver = null;
@@ -605,7 +586,7 @@ function setupChatCardObserver() {
     || document.querySelector(SEL.leftPanel)
     || document.querySelector(SEL.sidebarFull);
   if (!chatList) {
-    console.warn('[WA Themes] Chat list not found for observer');
+    warn('Chat list not found for observer');
     return;
   }
 
@@ -613,7 +594,7 @@ function setupChatCardObserver() {
 }
 
 function reapplyBubbleColours() {
-  console.log('[WA Themes] Reapplying bubble colours');
+  log('Reapplying bubble colours');
   if (bubbleObserver) {
     bubbleObserver.disconnect();
     bubbleObserver = null;
@@ -625,7 +606,7 @@ function reapplyBubbleColours() {
 // CHAT BACKGROUND
 // ---------------------------------------------------------------------------
 async function applyPerChatBackground(chatName) {
-  console.log('[WA Themes] Applying per-chat background for:', chatName);
+  log('Applying per-chat background for:', chatName);
   removeBackgroundOverlay();
   const cs = chatSettings[chatName] || {};
 
@@ -642,15 +623,15 @@ async function applyPerChatBackground(chatName) {
   if (wallpaper) {
     await applyWallpaper(wallpaper);
   } else {
-    console.log('[WA Themes] No wallpaper found for chat');
+    log('No wallpaper found for chat');
   }
 }
 
 async function applyWallpaper(wallpaper) {
-  console.log('[WA Themes] Applying wallpaper, type:', wallpaper.type);
+  log('Applying wallpaper, type:', wallpaper.type);
   const mainEl = document.querySelector(SEL.main);
   if (!mainEl) {
-    console.warn('[WA Themes] Main element not found for wallpaper');
+    warn('Main element not found for wallpaper');
     return;
   }
   removeBackgroundOverlay();
@@ -660,7 +641,7 @@ async function applyWallpaper(wallpaper) {
   overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:0;overflow:hidden;pointer-events:none;';
 
   if (wallpaper.type === 'image') {
-    overlay.style.backgroundImage = `url(${wallpaper.data})`;
+    overlay.style.backgroundImage = `url("${wallpaper.data}")`;
     overlay.style.backgroundSize = 'cover';
     overlay.style.backgroundPosition = 'center';
     overlay.style.backgroundRepeat = 'no-repeat';
@@ -671,7 +652,7 @@ async function applyWallpaper(wallpaper) {
   } else if (wallpaper.type === 'video') {
     const url = wallpaper.data;
     if (!url) {
-      console.warn('[WA Themes] No video URL found for wallpaper');
+      warn('No video URL found for wallpaper');
       return;
     }
 
@@ -690,12 +671,12 @@ async function applyWallpaper(wallpaper) {
   mainEl.style.overflow = 'hidden';
   mainEl.insertBefore(overlay, mainEl.firstChild);
   bgOverlay = overlay;
-  console.log('[WA Themes] Wallpaper applied successfully');
+  log('Wallpaper applied successfully');
 }
 
 function removeBackgroundOverlay() {
   if (bgOverlay) {
-    console.log('[WA Themes] Removing background overlay');
+    log('Removing background overlay');
     const v = bgOverlay.querySelector('video');
     if (v) {
       v.pause();
@@ -720,25 +701,39 @@ function suppressWABackground(on) {
 
 // ---------------------------------------------------------------------------
 // SIDEBAR BACKGROUND
+//
+// Both image and video wallpapers are injected as a dedicated element
+// (#wa-theme-sidebar-media) placed behind the sidebar content, which is
+// then made transparent by the injected style below. Images must NOT be
+// painted onto the container's own background: that same transparency CSS
+// (and potentially WhatsApp's own stylesheet) sets `background-image:
+// none !important` on elements in this area, which silently kills a
+// non-important inline background — exactly why image wallpapers used to
+// stay invisible while videos worked. A dedicated element is immune,
+// because no reset rule matches it.
 // ---------------------------------------------------------------------------
 async function applySidebarBackground() {
-  console.log('[WA Themes] Applying sidebar background');
+  log('Applying sidebar background');
   removeSidebarBackground();
   const wp = globalSettings.sidebarWallpaper;
   if (!wp) {
-    console.log('[WA Themes] No sidebar wallpaper set');
+    log('No sidebar wallpaper set');
+    return;
+  }
+  if (!wp.data) {
+    warn('Sidebar wallpaper has no data, skipping');
     return;
   }
 
   const sideEl = await waitForElement(SEL.sidebarFull);
   if (!sideEl) {
-    console.error('[WA Themes] #side still not found after waiting');
+    error('#side still not found after waiting');
     return;
   }
 
   const container = sideEl.parentElement;
   if (!container) {
-    console.error('[WA Themes] Parent of #side not found');
+    error('Parent of #side not found');
     return;
   }
 
@@ -749,13 +744,58 @@ async function applySidebarBackground() {
 
   container.dataset.waThemeContainer = '1';
   sidebarContainerEl = container;
+  container.style.setProperty('position', 'relative', 'important');
+  container.style.setProperty('overflow', 'hidden', 'important');
 
-  const transparencyCss = `
+  const media = document.createElement('div');
+  media.id = 'wa-theme-sidebar-media';
+  media.style.cssText = 'position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;';
+
+  // Blur goes on the inner element with a slight scale-up so the blurred
+  // edges bleed outside the clip instead of showing as a bright fringe.
+  const blurCss = doBlur ? `filter:blur(${blurPx}px);transform:scale(1.05);` : '';
+
+  if (wp.type === 'image') {
+    log('Applying image sidebar wallpaper');
+    const img = document.createElement('div');
+    img.style.cssText = `position:absolute;inset:0;background-image:url("${wp.data}");
+      background-size:cover;background-position:center;background-repeat:no-repeat;${blurCss}`;
+    media.appendChild(img);
+  } else if (wp.type === 'video') {
+    log('Applying video sidebar wallpaper');
+    const v = document.createElement('video');
+    v.src = wp.data; v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
+    v.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:cover;${blurCss}`;
+    attachVideoHandlers(v, wp.data, 'sidebar');
+    media.appendChild(v);
+  } else {
+    warn('Unknown sidebar wallpaper type:', wp.type);
+    return;
+  }
+
+  if (tintA > 0) {
+    const tint = document.createElement('div');
+    tint.style.cssText = `position:absolute;inset:0;pointer-events:none;
+      background-color:${hexToRgba(tintCol, tintA)};`;
+    media.appendChild(tint);
+  }
+
+  container.insertBefore(media, container.firstChild);
+  sidebarOverlay = media;
+
+  const st = document.createElement('style');
+  st.id = 'wa-theme-sidebar-style';
+  st.textContent = `
+    [data-wa-theme-container] > *:not(#wa-theme-sidebar-media) {
+      position: relative !important; z-index: 1 !important;
+    }
     #side,
     ${SEL.leftPanel},
     div:has(> [data-testid="chatlist-header"]),
     [data-testid="chatlist-header"],
     [data-testid="chatlist-header"] *,
+    [data-wa-theme-container] > header,
+    [data-wa-theme-container] > header *,
     #side > div:not(#pane-side),
     #side > div:not(#pane-side) *,
     #side header {
@@ -763,92 +803,25 @@ async function applySidebarBackground() {
       background-image: none !important;
     }
   `;
+  document.head.appendChild(st);
 
-  if (wp.type === 'image') {
-    console.log('[WA Themes] Applying image sidebar wallpaper');
-    container.style.setProperty('background-image', `url(${wp.data})`);
-    container.style.setProperty('background-size', 'cover');
-    container.style.setProperty('background-position', 'center');
-    container.style.setProperty('background-repeat', 'no-repeat');
-
-    const st = document.createElement('style');
-    st.id = 'wa-theme-sidebar-style';
-    st.textContent = `
-      [data-wa-theme-container] {
-        position: relative !important;
-        overflow: hidden !important;
-      }
-      [data-wa-theme-container]::before {
-        content: ''; position: absolute; inset: 0;
-        background: inherit; z-index: 0; pointer-events: none;
-        ${doBlur ? `filter: blur(${blurPx}px); transform: scale(1.05);` : ''}
-        ${tintA > 0 ? `box-shadow: inset 0 0 0 9999px ${hexToRgba(tintCol, tintA)};` : ''}
-      }
-      [data-wa-theme-container] > * { position: relative !important; z-index: 1 !important; }
-      ${transparencyCss}
-    `;
-    document.head.appendChild(st);
-    sidebarOverlay = st;
-
-  } else if (wp.type === 'video') {
-    console.log('[WA Themes] Applying video sidebar wallpaper');
-    const url = wp.data;
-    if (!url) {
-      console.warn('[WA Themes] No video URL for sidebar');
-      return;
-    }
-
-    const vidContainer = document.createElement('div');
-    vidContainer.id = 'wa-theme-sidebar-video';
-    vidContainer.style.cssText = `
-      position: absolute; inset: 0;
-      z-index: 0; pointer-events: none; overflow: hidden;
-    `;
-
-    const v = document.createElement('video');
-    v.src = url; v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
-    v.style.cssText = `width:100%; height:100%; object-fit:cover;
-      ${doBlur ? `filter:blur(${blurPx}px); transform:scale(1.05);` : ''}`;
-    attachVideoHandlers(v, url, 'sidebar');
-    vidContainer.appendChild(v);
-
-    if (tintA > 0) {
-      const tint = document.createElement('div');
-      tint.style.cssText = `position:absolute;inset:0;pointer-events:none;
-        background-color:${hexToRgba(tintCol, tintA)};`;
-      vidContainer.appendChild(tint);
-    }
-
-    container.style.setProperty('position', 'relative', 'important');
-    container.style.setProperty('overflow', 'hidden', 'important');
-    container.insertBefore(vidContainer, container.firstChild);
-    sidebarOverlay = vidContainer;
-
-    const st = document.createElement('style');
-    st.id = 'wa-theme-sidebar-style';
-    st.textContent = `
-      [data-wa-theme-container] > *:not(#wa-theme-sidebar-video) {
-        position: relative !important; z-index: 1 !important;
-      }
-      ${transparencyCss}
-    `;
-    document.head.appendChild(st);
-  }
-
-  console.log('[WA Themes] Sidebar wallpaper applied successfully');
+  log('Sidebar wallpaper applied successfully');
 }
 
 function removeSidebarBackground() {
-  console.log('[WA Themes] Removing sidebar background');
-  const vid = document.getElementById('wa-theme-sidebar-video');
-  if (vid) {
-    const v = vid.querySelector('video');
+  log('Removing sidebar background');
+  // 'wa-theme-sidebar-video' is the pre-1.1 id, removed for tabs that
+  // still carry an overlay injected by an older version of this script.
+  for (const id of ['wa-theme-sidebar-media', 'wa-theme-sidebar-video']) {
+    const overlay = document.getElementById(id);
+    if (!overlay) continue;
+    const v = overlay.querySelector('video');
     if (v) {
       v.pause();
       v.src = '';
       v.load();
     }
-    vid.remove();
+    overlay.remove();
   }
 
   document.getElementById('wa-theme-sidebar-style')?.remove();
@@ -892,15 +865,17 @@ function removeSidebarBackground() {
 // CHAT CHANGE DETECTION
 // ---------------------------------------------------------------------------
 function setupChatObserver() {
-  console.log('[WA Themes] Setting up chat observer');
+  log('Setting up chat observer');
   if (chatObserver) chatObserver.disconnect();
   chatObserver = new MutationObserver(() => {
     const titleEl = document.querySelector(SEL.chatTitle);
     if (!titleEl) return;
-    const newName = titleEl.innerText?.trim();
+    // textContent, not innerText: this observer fires on every DOM change
+    // and innerText forces a synchronous layout each time.
+    const newName = titleEl.textContent?.trim();
     if (newName && newName !== currentChatName) {
       currentChatName = newName;
-      console.log('[WA Themes] Chat switched to:', currentChatName);
+      log('Chat switched to:', currentChatName);
       applyPerChatBackground(currentChatName);
       reapplyBubbleColours();
     }
@@ -913,7 +888,7 @@ function setupChatObserver() {
 // THREE-DOT MENU INJECTION
 // ---------------------------------------------------------------------------
 function setupMenuObserver() {
-  console.log('[WA Themes] Setting up menu observer');
+  log('Setting up menu observer');
   if (menuObserver) menuObserver.disconnect();
   menuObserver = new MutationObserver((mutations) => {
     for (const mut of mutations) {
@@ -957,14 +932,14 @@ function tryInjectMenuOption(menuEl) {
   });
 
   itemContainer.insertBefore(btn, itemContainer.firstChild);
-  console.log('[WA Themes] Menu item injected');
+  log('Menu item injected');
 }
 
 // ---------------------------------------------------------------------------
 // PER-CHAT SETTINGS MODAL
 // ---------------------------------------------------------------------------
 function openChatSettingsModal(chatName) {
-  console.log('[WA Themes] Opening chat settings for:', chatName);
+  log('Opening chat settings for:', chatName);
   document.getElementById('wa-theme-modal')?.remove();
   if (!chatName) {
     showToast('No chat open.', 'error');
@@ -1238,15 +1213,6 @@ function renderPreview(id, type, data) {
   }
 }
 
-async function readFileAsDataURL(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => resolve(e.target.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
 function showToast(text, type) {
   const toast = document.createElement('div');
   toast.style.cssText = `
@@ -1264,7 +1230,7 @@ function showToast(text, type) {
 // INITIALIZE
 // ---------------------------------------------------------------------------
 async function init() {
-  console.log('[WA Themes] Initializing...');
+  log('Initializing...');
   await loadStorage();
   applyGlobalCSS();
   setupChatObserver();
@@ -1275,26 +1241,30 @@ async function init() {
 
   const titleEl = await waitForElement(SEL.chatTitle, 10000);
   if (titleEl) {
-    currentChatName = titleEl.innerText?.trim();
+    currentChatName = titleEl.textContent?.trim();
     if (currentChatName) {
-      console.log('[WA Themes] Initial chat name:', currentChatName);
+      log('Initial chat name:', currentChatName);
       applyPerChatBackground(currentChatName);
     }
   }
-  console.log('[WA Themes] Initialization complete!');
+  log('Initialization complete!');
 }
 
-chrome.runtime.onMessage.addListener(async (message, sender, sendResponse) => {
-  console.log('[WA Themes] Received message:', message.type);
-  if (message.type === 'SETTINGS_UPDATED') {
-    await loadStorage();
-    applyGlobalCSS();
-    await applySidebarBackground();
-    if (currentChatName) applyPerChatBackground(currentChatName);
-    stampAllVisibleBubbles();
-    stampAllChatCards();
-  }
-  if (message.type === 'GET_CURRENT_CHAT') {
+// Deliberately NOT an async listener: an async function returns a Promise,
+// which Chrome does not treat as the `return true` signal that keeps the
+// sendResponse channel open — sendResponse must be called synchronously.
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  log('Received message:', message?.type);
+  if (message?.type === 'SETTINGS_UPDATED') {
+    (async () => {
+      await loadStorage();
+      applyGlobalCSS();
+      await applySidebarBackground();
+      if (currentChatName) await applyPerChatBackground(currentChatName);
+      stampAllVisibleBubbles();
+      stampAllChatCards();
+    })().catch((e) => error('Failed to apply updated settings:', e));
+  } else if (message?.type === 'GET_CURRENT_CHAT') {
     sendResponse({ chatName: currentChatName });
   }
 });
