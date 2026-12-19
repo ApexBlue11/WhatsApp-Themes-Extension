@@ -1,9 +1,8 @@
 // =============================================================================
-// WhatsApp Themes - content.js
-// Depends on shared-utils.js (loaded first via manifest.json) for:
-// hexToRgba, readFileAsDataURL.
+// WhatsApp Themes v2 - content.js
+// Depends on shared-utils.js (loaded first via manifest.json).
 // =============================================================================
-console.info('[WA Themes] content.js loaded at', new Date().toISOString());
+console.info('[WA Themes] content.js v2 loaded at', new Date().toISOString());
 
 // Set to true for verbose diagnostics (warnings/errors always log).
 const DEBUG = false;
@@ -12,348 +11,169 @@ const warn = (...a) => console.warn('[WA Themes]', ...a);
 const error = (...a) => console.error('[WA Themes]', ...a);
 
 // ---------------------------------------------------------------------------
-// SELECTORS
-//
-// WhatsApp has been steadily removing data-testid attributes, so each
-// selector lists the historical testid first and a structural fallback
-// inside :is(), which works both in querySelector and in generated CSS.
+// SELECTORS (Hybrid WDS + Structural + Legacy data-testid)
 // ---------------------------------------------------------------------------
 const SEL = {
+  app: '#app',
   main: '#main',
-  chatBg: '[data-testid="conversation-background-default_chat_wallpaper"]',
-  chatPanel: ':is([data-testid="conversation-panel-body"], #main)',
-  header: ':is([data-testid="conversation-header"], #main header)',
-  chatlistHeader: ':is([data-testid="chatlist-header"], #side header)',
-  chatTitle: ':is([data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"])',
+  chatBg: ':is([data-testid="conversation-background-default_chat_wallpaper"], [data-asset-chat-background-dark], [data-asset-chat-background-light])',
+  chatPanel: ':is([data-testid="conversation-panel-body"], #main [data-testid="conversation-panel-messages"], #main)',
+  header: ':is([data-testid="conversation-header"], #main > header, #main header:first-of-type)',
+  composeFooter: ':is(#main footer, [data-wa-theme-footer="1"])',
+  composeBox: ':is([data-wa-theme-compose-box="1"], #main footer .xk7ee7b)',
+  chatlistHeader: ':is([data-testid="chatlist-header"], [data-testid="chat-list-header"], #side > header, #side header:first-of-type, [data-wa-theme-clh="1"])',
+  navStrip: ':is([data-testid="chatlist-nav"], [data-wa-theme-nav="1"], .xdwp13e)',
+  chatTitle: ':is([data-testid="conversation-info-header-chat-title"], #main header [role="button"] span[dir="auto"], #main header span[dir="auto"])',
   dropdownMenu: '[role="menu"]',
   sidebarFull: '#side',
   leftPanel: '#pane-side',
-  chatList: '[data-testid="chat-list"]',
-  chatListItem: ':is([data-testid="cell-frame-container"], #pane-side [role="listitem"])',
-  // Try multiple bubble selectors!
+  chatList: ':is([data-testid="chat-list"], #pane-side [role="grid"], #pane-side [role="list"])',
+  chatListItem: ':is([data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"])',
   bubbleSelectors: [
-    '.message-out', '.message-in',
-    'div[data-testid="msg-container"]'
+    '.message-out',
+    '.message-in',
+    'div[data-testid="msg-container"]',
   ],
 };
-
-// ---------------------------------------------------------------------------
-// STATE
-// ---------------------------------------------------------------------------
-let currentChatName = null;
-let globalSettings = {};
-let chatSettings = {};
-let styleEl = null;
-let bgOverlay = null;
-let sidebarOverlay = null;
-let menuObserver = null;
-let chatObserver = null;
-let bubbleObserver = null;
-let chatCardObserver = null;
-let sidebarContainerEl = null;
-
-// ---------------------------------------------------------------------------
-// HELPERS - WAIT FOR ELEMENTS
-// ---------------------------------------------------------------------------
-async function waitForElement(selector, timeout = 30000) {
-  log(`Waiting for element: ${selector}`);
-  return new Promise((resolve, reject) => {
-    const el = document.querySelector(selector);
-    if (el) {
-      log(`Found element immediately: ${selector}`);
-      return resolve(el);
-    }
-
-    const observer = new MutationObserver((mutations, obs) => {
-      const el = document.querySelector(selector);
-      if (el) {
-        log(`Found element after waiting: ${selector}`);
-        obs.disconnect();
-        resolve(el);
-      }
-    });
-
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true
-    });
-
-    setTimeout(() => {
-      observer.disconnect();
-      warn(`Timed out waiting for element: ${selector}`);
-      resolve(null);
-    }, timeout);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// DEFAULTS
-// ---------------------------------------------------------------------------
-function getDefaults() {
-  log('Loading default settings');
-  return {
-    enabled: true,
-    outBubbleColor: '#144d37',
-    outBubbleOpacity: 100,
-    blurOutBubble: false,
-    inBubbleColor: '#242626',
-    inBubbleOpacity: 100,
-    blurInBubble: false,
-    blurIntensity: 8,
-    fontFamily: null,
-    fontSize: null,
-    headerColor: '#202c33',
-    convHeaderOpacity: 100,
-    convHeaderBlur: 0,
-    chatlistHeaderColor: '#202c33',
-    chatlistHeaderOpacity: 100,
-    chatlistHeaderBlur: 0,
-    globalWallpaper: null,
-    sidebarWallpaper: null,
-    sidebarTintColor: '#111b21',
-    sidebarTintOpacity: 0,
-    blurSidebar: false,
-    sidebarBlurIntensity: 8,
-    sidebarColor: null,
-    chatCardBgColor: '#1d1f1f',
-    chatCardOpacity: 100,
-    chatCardBlur: false,
-    chatCardBlurIntensity: 4,
-    navStripColor: '#202c33',
-    navStripOpacity: 100,
-    navStripBlur: 0,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// UTILITY (hexToRgba and readFileAsDataURL come from shared-utils.js)
-// ---------------------------------------------------------------------------
-function escapeHTML(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-// ---------------------------------------------------------------------------
-// VIDEO EVENT HANDLERS
-// ---------------------------------------------------------------------------
-function attachVideoHandlers(videoEl, dataUrl, slot = 'default') {
-  log(`Attaching video handlers for slot: ${slot}`);
-  videoEl.addEventListener('ended', () => {
-    log(`Video ended, restarting (slot: ${slot})`);
-    videoEl.currentTime = 0;
-    videoEl.play().catch((e) => warn(`Video play failed (ended):`, e));
-  });
-
-  videoEl.addEventListener('stalled', () => {
-    log(`Video stalled, reloading (slot: ${slot})`);
-    videoEl.load();
-    videoEl.play().catch((e) => warn(`Video play failed (stalled):`, e));
-  });
-
-  videoEl.addEventListener('error', () => {
-    error(`Video error, retrying in 1s (slot: ${slot})`);
-    setTimeout(() => {
-      videoEl.src = dataUrl;
-      videoEl.load();
-      videoEl.play().catch((e) => warn(`Video play failed (error):`, e));
-    }, 1000);
-  });
-}
-
-// ---------------------------------------------------------------------------
-// STORAGE
-// ---------------------------------------------------------------------------
-async function loadStorage() {
-  log('Loading storage');
-  return new Promise((resolve) => {
-    chrome.storage.local.get(['globalSettings', 'chatWallpapers'], (result) => {
-      globalSettings = Object.assign(getDefaults(), result.globalSettings || {});
-      chatSettings = result.chatWallpapers || {};
-      // Never log the full settings objects: wallpapers are stored inside
-      // them as base64 data URLs and can be many megabytes.
-      log('Storage loaded summary:', {
-        hasGlobalSettings: !!result.globalSettings,
-        hasChatSettings: !!result.chatWallpapers,
-        globalWallpaperType: globalSettings.globalWallpaper?.type,
-        sidebarWallpaperType: globalSettings.sidebarWallpaper?.type,
-      });
-      resolve();
-    });
-  });
-}
-
-async function persistChatSettings(chatName, data) {
-  log(`Persisting chat settings for: ${chatName}`);
-  chatSettings[chatName] = data;
-  return chrome.storage.local.set({ chatWallpapers: chatSettings });
-}
-
-async function deleteChatSettings(chatName) {
-  log(`Deleting chat settings for: ${chatName}`);
-  delete chatSettings[chatName];
-  return chrome.storage.local.set({ chatWallpapers: chatSettings });
-}
-
-// ---------------------------------------------------------------------------
-// GLOBAL CSS
-// ---------------------------------------------------------------------------
-function applyGlobalCSS() {
-  log('Applying global CSS, enabled:', globalSettings.enabled);
-  if (!styleEl) {
-    styleEl = document.createElement('style');
-    styleEl.id = 'wa-theme-global-style';
-    document.head.appendChild(styleEl);
-    log('Created style element:', styleEl.id);
-  }
-  if (!globalSettings.enabled) {
-    styleEl.textContent = '';
-    log('Cleared CSS (disabled)');
-    return;
-  }
-
-  const s = globalSettings;
-  let css = '/* WA Themes */\n';
-
-  if (s.fontFamily) {
-    css += `${SEL.chatPanel} .copyable-text,
-            ${SEL.chatPanel} span[dir="ltr"],
-            ${SEL.chatPanel} span[dir="auto"] { font-family:${s.fontFamily}!important; }\n`;
-  }
-  if (s.fontSize) {
-    css += `${SEL.chatPanel} .copyable-text { font-size:${s.fontSize}px!important; line-height:1.4!important; }\n`;
-  }
-
-  {
-    const color = s.headerColor || '#202c33';
-    const alpha = (s.convHeaderOpacity ?? 100) / 100;
-    const blurPx = s.convHeaderBlur ?? 0;
-    css += `${SEL.header} {\n`;
-    css += `  background-color: ${hexToRgba(color, alpha)} !important;\n`;
-    if (blurPx > 0) {
-      css += `  backdrop-filter: blur(${blurPx}px) saturate(1.5) !important;\n`;
-      css += `  -webkit-backdrop-filter: blur(${blurPx}px) saturate(1.5) !important;\n`;
-    }
-    css += `}\n`;
-  }
-
-  {
-    const color = s.chatlistHeaderColor || '#202c33';
-    const alpha = (s.chatlistHeaderOpacity ?? 100) / 100;
-    const blurPx = s.chatlistHeaderBlur ?? 0;
-    css += `${SEL.chatlistHeader}, .xq3y45c, .xbyj736 {\n`;
-    css += `  background-color: ${hexToRgba(color, alpha)} !important;\n`;
-    if (blurPx > 0) {
-      css += `  backdrop-filter: blur(${blurPx}px) saturate(1.5) !important;\n`;
-      css += `  -webkit-backdrop-filter: blur(${blurPx}px) saturate(1.5) !important;\n`;
-    }
-    css += `}\n`;
-  }
-
-  {
-    const color = s.navStripColor || '#202c33';
-    const alpha = (s.navStripOpacity ?? 100) / 100;
-    const blurPx = s.navStripBlur ?? 0;
-    const rgba = hexToRgba(color, alpha);
-    css += `div:has(> [data-testid="chatlist-header"]) { background-color: ${rgba} !important; }\n`;
-    css += `[data-testid="chatlist-header"] { background-color: ${rgba} !important;\n`;
-    if (blurPx > 0) {
-      css += `  backdrop-filter: blur(${blurPx}px) saturate(1.5) !important;\n`;
-      css += `  -webkit-backdrop-filter: blur(${blurPx}px) saturate(1.5) !important;\n`;
-    }
-    css += `}\n`;
-    css += `[data-testid="chatlist-header"] * { background-color: ${rgba} !important; }\n`;
-  }
-
-  if (s.sidebarColor && !s.sidebarWallpaper) {
-    css += `${SEL.sidebarFull} { background-color:${s.sidebarColor}!important; }\n`;
-  }
-  if (s.sidebarWallpaper) {
-    css += `${SEL.sidebarFull} { background-color: transparent !important; }\n`;
-    css += `${SEL.leftPanel}   { background-color: transparent !important; }\n`;
-    css += `#side > div:not(#pane-side) { background-color: transparent !important; }\n`;
-    css += `div:has(> [data-testid="chatlist-header"]),
-            [data-testid="chatlist-header"],
-            [data-testid="chatlist-header"] *
-            { background-color: transparent !important; background-image: none !important; }\n`;
-  }
-
-  {
-    const alpha = (s.chatCardOpacity ?? 100) / 100;
-    const base = s.chatCardBgColor || '#1d1f1f';
-    const rgba = hexToRgba(base, alpha);
-    const blurPx = s.chatCardBlurIntensity || 4;
-    const doBlur = s.chatCardBlur;
-    css += `[data-testid="cell-frame-container"],
-            [data-testid="cell-frame-container"] > div,
-            [data-testid="cell-frame-container"] > div > div {
-              background-color: ${rgba} !important;
-              ${doBlur ? `backdrop-filter: blur(${blurPx}px) !important;
-                          -webkit-backdrop-filter: blur(${blurPx}px) !important;` : ''}
-            }\n`;
-  }
-
-  styleEl.textContent = css;
-  log('Global CSS applied');
-}
-
-// ---------------------------------------------------------------------------
-// BUBBLE COLOUR
-// ---------------------------------------------------------------------------
-function resolvedBubbleSettings(isOut) {
-  const cs = currentChatName ? chatSettings[currentChatName] : null;
-  const gs = globalSettings;
-  
-  const colour = (isOut ? cs?.outBubbleColor : cs?.inBubbleColor)
-    ?? (isOut ? gs.outBubbleColor : gs.inBubbleColor);
-  const opacity = (isOut ? cs?.outBubbleOpacity : cs?.inBubbleOpacity)
-    ?? (isOut ? gs.outBubbleOpacity : gs.inBubbleOpacity) ?? 100;
-  const doBlur = (isOut ? cs?.blurOutBubble : cs?.blurInBubble)
-    ?? (isOut ? gs.blurOutBubble : gs.blurInBubble) ?? false;
-  const blurPx = cs?.bubbleBlurIntensity ?? gs.blurIntensity ?? 8;
-  
-  log(`resolvedBubbleSettings (isOut=${isOut})`, { colour, opacity, doBlur, blurPx });
-
-  return { colour, opacity, doBlur, blurPx };
-}
 
 const BUBBLE_BG_SELECTORS = [
   '._amk6',
   '._amkg',
   '._amj3',
   '._1cop_',
-  '._1JnK5'
+  '._1JnK5',
 ];
 
-function bubbleDirection(bubbleEl) {
-  if (bubbleEl.classList.contains('message-out')) return 'out';
-  if (bubbleEl.classList.contains('message-in')) return 'in';
+const NON_TITLE_STATUS_RE = /^(online|typing\.{0,3}|recording audio\.{0,3}|last seen\b|click here for (contact|group) info)/i;
+const MAX_VIDEO_POOL = 4;
 
-  const container = bubbleEl.matches('[data-testid="msg-container"]')
-    ? bubbleEl
-    : bubbleEl.closest('[data-testid="msg-container"]');
-  const directionRoot = container || bubbleEl;
+// ---------------------------------------------------------------------------
+// STATE
+// ---------------------------------------------------------------------------
+let currentChatName = null;
+let lastChatSwitchAt = 0;
+let globalSettings = mergeDefaults();
+let chatSettings = {};
 
-  if (directionRoot.querySelector('[data-testid="tail-out"]')) return 'out';
-  if (directionRoot.querySelector('[data-testid="tail-in"]')) return 'in';
+let styleEl = null;
+let suppressStyleEl = null;
+let sidebarStyleEl = null;
+let lastGlobalCssText = '';
 
-  const panel = document.querySelector(SEL.chatPanel) || document.querySelector(SEL.main);
-  if (panel) {
-    const bubbleRect = directionRoot.getBoundingClientRect();
-    const panelRect = panel.getBoundingClientRect();
-    if (bubbleRect.width > 0 && panelRect.width > 0) {
-      const bubbleCenter = bubbleRect.left + (bubbleRect.width / 2);
-      const panelCenter = panelRect.left + (panelRect.width / 2);
-      const direction = bubbleCenter >= panelCenter ? 'out' : 'in';
-      log('Bubble direction inferred from geometry:', {
-        direction,
-        bubbleCenter: Math.round(bubbleCenter),
-        panelCenter: Math.round(panelCenter),
-        bubbleEl: directionRoot
-      });
-      return direction;
-    }
-  }
+let bgOverlay = null;
+let sidebarOverlay = null;
+let sidebarContainerEl = null;
+let sidebarContainerMode = 'exact'; // 'exact' | 'bounded'
+let navStripEl = null;
+let chatlistHeaderEl = null;
+let composeFooterEl = null;
+let composeBoxEl = null;
+let promoBannerEl = null;
 
-  return 'unknown';
+let observedMainEl = null;
+let observedSideEl = null;
+let rootObserver = null;
+let menuObserver = null;
+let bubbleObserver = null;
+let headerTitleObserver = null;
+let sideStatusObserver = null;
+let sidebarResizeObserver = null;
+let typingSyncQueued = false;
+
+let chatWpGeneration = 0;
+let sidebarWpGeneration = 0;
+
+const urlManager = createSlotUrlManager(12);
+const videoPool = new Map(); // mediaKey -> HTMLVideoElement (LRU cache)
+const bubbleBgCache = new WeakMap();
+const stampedBgElements = new Set();
+
+// rAF / hidden-tab batch scheduler state
+const pendingBubbles = new Set();
+let pendingAllBubbles = false;
+let pendingChatCheck = false;
+let rafScheduled = false;
+let rafHandle = null;
+let flushTimer = null;
+let lastBatchMs = 0;
+let observerChecksSkipped = 0;
+let lastDiffScope = 'init';
+let lastTypingScanMs = 0;
+let sideTypingTimer = null;
+let lastWarmedCard = null;
+let lastAppliedSettings = null;
+
+let activeChatWpState = { sig: null, mediaKey: null, type: null, mainEl: null };
+let activeSidebarWpState = { sig: null, mediaKey: null, type: null, containerEl: null };
+
+// Atmosphere (Snow & Rain + bubble accumulation / drips) state
+let weatherCanvas = null;
+let weatherCtx = null;
+let weatherRaf = null;
+let weatherLastTs = 0;
+let weatherEffectActive = 'off';
+let weatherWidth = 0;
+let weatherHeight = 0;
+let weatherDpr = 1;
+let weatherNeedsResize = true;
+let weatherSnowSprite = null;
+let weatherParticles = [];
+let weatherDrips = [];
+let weatherSplashes = [];
+let weatherRipples = [];
+let weatherSurfaces = [];
+let weatherAvgFrameMs = 0;
+let weatherCachedPaths = 0;
+let surfaceScanDirty = true;
+let lastSurfaceScanMs = 0;
+let weatherScrollTarget = null;
+let weatherResizeObserver = null;
+let nextBubbleSeed = 1;
+let nextDripSpawnAt = 0;
+const bubbleWeatherMeta = new WeakMap();
+
+// ---------------------------------------------------------------------------
+// WAIT FOR ELEMENT
+// ---------------------------------------------------------------------------
+function waitForElement(selector, timeout = 15000) {
+  return new Promise((resolve) => {
+    const immediate = document.querySelector(selector);
+    if (immediate) return resolve(immediate);
+
+    let done = false;
+    const observer = new MutationObserver(() => {
+      const found = document.querySelector(selector);
+      if (found && !done) {
+        done = true;
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve(found);
+      }
+    });
+
+    observer.observe(document.body || document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      observer.disconnect();
+      resolve(null);
+    }, timeout);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// UTILITIES
+// ---------------------------------------------------------------------------
+function escapeHTML(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function setImportantStyleIfChanged(el, prop, value) {
@@ -373,844 +193,2654 @@ function removeStyleIfPresent(el, prop) {
   return true;
 }
 
-function findBubbleBgEl(bubbleEl) {
-  // Prefer known WhatsApp bubble-surface classes even when their native
-  // background is transparent after WA updates or wallpaper changes.
-  for (const sel of BUBBLE_BG_SELECTORS) {
-    const el = bubbleEl.querySelector(sel);
-    if (el) {
-      const bg = getComputedStyle(el).backgroundColor;
-      log(`Found bgEl using known selector ${sel}; current background: ${bg}`, el);
-      return el;
-    }
-  }
-  
-  // Fallback: any descendant that already paints a background. (The known
-  // class names above were already tried, so only generic selectors here.)
-  const possibleSelectors = [
-    'div[role="row"]',
-    'div[role="gridcell"]',
-    'div'
-  ];
-
-  for (const sel of possibleSelectors) {
-    const el = bubbleEl.querySelector(sel);
-    if (el) {
-      const bg = getComputedStyle(el).backgroundColor;
-      log(`Checking selector ${sel} → el background color: ${bg}`, el);
-      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
-        log('Found bgEl using:', sel);
-        return el;
-      }
-    }
-  }
-  warn('Could NOT find bubbleBgEl for:', bubbleEl);
+function getMediaKey(ref) {
+  if (!ref) return null;
+  if (ref.mediaId) return ref.mediaId;
+  if (ref.data) return `inline:${ref.data.slice(0, 48)}:${ref.data.length}`;
   return null;
 }
 
-function stampBubbleColour(bubbleEl) {
-  log('stampBubbleColour called for:', bubbleEl);
-  if (!globalSettings.enabled) {
-    log('stampBubbleColour skipped (extension disabled)');
-    return;
+// ---------------------------------------------------------------------------
+// STRUCTURAL ELEMENT DETECTION (NAV RAIL, CHATLIST HEADER, FOOTER, PROMO)
+// ---------------------------------------------------------------------------
+function tagNavStripElement() {
+  const sideEl = document.querySelector(SEL.sidebarFull);
+  const mainEl = document.querySelector(SEL.main);
+  let candidate = document.querySelector('[data-testid="chatlist-nav"]');
+
+  // Direct match via WhatsApp's WDS componentsSurfaceNavBar StyleX class (.xdwp13e)
+  if (!candidate) {
+    const wdsNavs = document.querySelectorAll('.xdwp13e');
+    for (const el of wdsNavs) {
+      if (sideEl && sideEl.contains(el)) continue;
+      if (mainEl && mainEl.contains(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= 36 && r.width <= 120 && r.height >= 200) {
+        // Prefer direct vertical column wrapper if it strictly wraps only this nav bar
+        let col = el;
+        while (
+          col.parentElement &&
+          col.parentElement !== document.body &&
+          col.parentElement.children.length === 1 &&
+          col.parentElement.getBoundingClientRect().width <= 120
+        ) {
+          col = col.parentElement;
+        }
+        candidate = col;
+        break;
+      }
+    }
   }
-  const direction = bubbleDirection(bubbleEl);
-  if (direction === 'unknown') {
-    warn('Unknown bubble direction, skipping:', bubbleEl);
-    return;
+
+  if (!candidate) {
+    const searchRoot = document.querySelector(SEL.app) || document.body;
+    const tagCandidates = searchRoot.querySelectorAll('header, nav, [role="navigation"]');
+    for (const el of tagCandidates) {
+      if (sideEl && (el === sideEl || sideEl.contains(el))) continue;
+      if (mainEl && (el === mainEl || mainEl.contains(el))) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= 40 && rect.width <= 112 && rect.height >= 240 && rect.left <= 120) {
+        candidate = el;
+        break;
+      }
+    }
   }
-  const isOut = direction === 'out';
-  const { colour, opacity, doBlur, blurPx } = resolvedBubbleSettings(isOut);
-  log('bubble settings:', { direction, isOut, colour, opacity, doBlur, blurPx });
-  if (!colour) {
-    warn('No colour provided, skipping');
-    return;
+
+  // Fallback: vertical rail <div> sibling left of #side
+  if (!candidate && sideEl) {
+    const appEl = document.querySelector(SEL.app) || document.body;
+    const sideRect = sideEl.getBoundingClientRect();
+    const candidates = appEl.querySelectorAll('div, header, aside');
+    for (const el of candidates) {
+      if (el === sideEl || el.contains(sideEl) || sideEl.contains(el)) continue;
+      if (mainEl && (el === mainEl || el.contains(mainEl) || mainEl.contains(el))) continue;
+      const rect = el.getBoundingClientRect();
+      if (
+        rect.width >= 42 &&
+        rect.width <= 104 &&
+        rect.height >= 260 &&
+        rect.left <= Math.max(40, sideRect.left + 8) &&
+        rect.right <= sideRect.left + 16 &&
+        el.querySelectorAll('button, [role="button"]').length >= 2
+      ) {
+        candidate = el;
+        break;
+      }
+    }
   }
-  const bgEl = findBubbleBgEl(bubbleEl);
-  if (!bgEl) return;
-  const rgba = hexToRgba(colour, opacity / 100);
-  const changedBg = setImportantStyleIfChanged(bgEl, 'background-color', rgba);
-  if (doBlur) {
-    const blurValue = `blur(${blurPx}px)`;
-    const changedBlur = setImportantStyleIfChanged(bgEl, 'backdrop-filter', blurValue);
-    const changedWebkitBlur = setImportantStyleIfChanged(bgEl, '-webkit-backdrop-filter', blurValue);
-    log('Bubble style applied:', {
-      bgEl,
-      direction,
-      rgba,
-      changedBg,
-      changedBlur,
-      changedWebkitBlur
-    });
+
+  if (navStripEl && navStripEl !== candidate) {
+    navStripEl.removeAttribute('data-wa-theme-nav');
+  }
+  if (candidate) {
+    candidate.setAttribute('data-wa-theme-nav', '1');
+  }
+  navStripEl = candidate || null;
+  return navStripEl;
+}
+
+function tagChatlistHeaderElement(sideEl) {
+  let candidate = document.querySelector('[data-testid="chatlist-header"], [data-testid="chat-list-header"], #side > header, #side header:first-of-type');
+
+  if (!candidate && sideEl) {
+    const paneSide = document.querySelector(SEL.leftPanel);
+    for (const child of sideEl.children) {
+      if (child === paneSide || child.contains(paneSide)) break;
+      if (child.querySelector('input, [role="textbox"], [contenteditable="true"]')) continue;
+      const r = child.getBoundingClientRect();
+      if (r.height >= 36 && r.height <= 96 && (child.querySelector('button, [role="button"], h1') || /WhatsApp|Chats/i.test(child.textContent || ''))) {
+        candidate = child;
+        break;
+      }
+    }
+  }
+
+  if (chatlistHeaderEl && chatlistHeaderEl !== candidate) {
+    chatlistHeaderEl.removeAttribute('data-wa-theme-clh');
+  }
+  if (candidate) {
+    candidate.setAttribute('data-wa-theme-clh', '1');
+  }
+  chatlistHeaderEl = candidate || null;
+  return chatlistHeaderEl;
+}
+
+function tagPromoBannerElement(sideEl) {
+  let candidate = null;
+  const paneSide = document.querySelector(SEL.leftPanel);
+  const mainEl = document.querySelector(SEL.main);
+  const searchScopes = [sideEl, sideEl?.parentElement, document.querySelector(SEL.app)].filter(Boolean);
+
+  for (const scope of searchScopes) {
+    if (candidate) break;
+    const els = scope.querySelectorAll('a, button, [role="button"], span');
+    for (const el of els) {
+      if (paneSide && paneSide.contains(el)) continue;
+      if (mainEl && mainEl.contains(el)) continue;
+      if (navStripEl && navStripEl.contains(el)) continue;
+      const txt = el.textContent?.trim() || '';
+      if (txt.length > 80 || !/^(Get|Download)\s+WhatsApp/i.test(txt)) continue;
+
+      let cur = el;
+      const sideWidth = sideEl ? sideEl.getBoundingClientRect().width : 460;
+      while (cur && cur.parentElement) {
+        const p = cur.parentElement;
+        if (p === sideEl) {
+          if (cur !== paneSide) candidate = cur;
+          break;
+        }
+        const r = cur.getBoundingClientRect();
+        const pr = p.getBoundingClientRect();
+        if (pr.height > 120 && r.height > 32 && r.height <= 96 && r.width <= sideWidth + 40 && !cur.contains(paneSide)) {
+          candidate = cur;
+        }
+        if (p === document.body || p === document.documentElement) break;
+        cur = p;
+      }
+      if (candidate) break;
+    }
+  }
+
+  if (promoBannerEl && promoBannerEl !== candidate) {
+    promoBannerEl.removeAttribute('data-wa-theme-promo');
+  }
+  if (candidate) {
+    candidate.setAttribute('data-wa-theme-promo', '1');
+  }
+  promoBannerEl = candidate || null;
+  return promoBannerEl;
+}
+
+function tagComposeBoxElement(footerEl) {
+  let candidate = footerEl?.querySelector('.xk7ee7b') || footerEl?.querySelector('[data-testid="compose-box"]') || null;
+  if (!candidate && footerEl) {
+    const input = footerEl.querySelector('[data-testid="conversation-compose-box-input"], [contenteditable="true"][role="textbox"]');
+    if (input) {
+      const footerRect = footerEl.getBoundingClientRect();
+      let cur = input.parentElement;
+      while (cur && cur !== footerEl) {
+        const cs = getComputedStyle(cur);
+        const radius = parseFloat(cs.borderRadius) || 0;
+        const bg = cs.backgroundColor;
+        const r = cur.getBoundingClientRect();
+        if ((radius >= 12 || (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent')) && r.height <= footerRect.height) {
+          candidate = cur;
+        }
+        cur = cur.parentElement;
+      }
+    }
+  }
+  if (composeBoxEl && composeBoxEl !== candidate) {
+    composeBoxEl.removeAttribute('data-wa-theme-compose-box');
+  }
+  if (candidate) {
+    candidate.setAttribute('data-wa-theme-compose-box', '1');
+  }
+  composeBoxEl = candidate || null;
+  return composeBoxEl;
+}
+
+function tagComposeFooterElement(mainEl) {
+  let candidate = mainEl?.querySelector('footer') || null;
+  if (!candidate && mainEl) {
+    const box = mainEl.querySelector('[data-testid="conversation-compose-box-input"], [contenteditable="true"][role="textbox"]');
+    if (box) {
+      let cur = box;
+      while (cur && cur.parentElement !== mainEl) cur = cur.parentElement;
+      if (cur && cur !== mainEl) candidate = cur;
+    }
+  }
+  if (composeFooterEl && composeFooterEl !== candidate) {
+    composeFooterEl.removeAttribute('data-wa-theme-footer');
+  }
+  if (candidate) {
+    candidate.setAttribute('data-wa-theme-footer', '1');
+    tagComposeBoxElement(candidate);
   } else {
-    const removedBlur = removeStyleIfPresent(bgEl, 'backdrop-filter');
-    const removedWebkitBlur = removeStyleIfPresent(bgEl, '-webkit-backdrop-filter');
-    log('Bubble style applied:', {
-      bgEl,
-      direction,
-      rgba,
-      changedBg,
-      removedBlur,
-      removedWebkitBlur
+    tagComposeBoxElement(null);
+  }
+  composeFooterEl = candidate || null;
+  return composeFooterEl;
+}
+
+function tagAllStructuralRegions({ force = false } = {}) {
+  const sideEl = document.querySelector(SEL.sidebarFull);
+  const mainEl = document.querySelector(SEL.main);
+  if (force || !navStripEl?.isConnected) {
+    tagNavStripElement();
+  }
+  if (sideEl) {
+    if (force || !chatlistHeaderEl?.isConnected) tagChatlistHeaderElement(sideEl);
+    if (force || !promoBannerEl?.isConnected) tagPromoBannerElement(sideEl);
+  }
+  if (mainEl) {
+    if (force || !composeFooterEl?.isConnected || !composeBoxEl?.isConnected) {
+      tagComposeFooterElement(mainEl);
+    }
+  }
+}
+
+function findLowestCommonAncestor(elA, elB) {
+  if (!elA) return elB?.parentElement || elB || null;
+  if (!elB) return elA.parentElement || elA;
+  const ancestorsA = new Set();
+  let cur = elA;
+  while (cur) {
+    ancestorsA.add(cur);
+    cur = cur.parentElement;
+  }
+  cur = elB;
+  while (cur) {
+    if (ancestorsA.has(cur)) return cur;
+    cur = cur.parentElement;
+  }
+  return elB.parentElement || elB;
+}
+
+function findSidebarWallpaperTarget(sideEl) {
+  if (!sideEl) return { container: null, mode: 'exact' };
+  const navEl = tagNavStripElement();
+  const mainEl = document.querySelector(SEL.main);
+
+  // If navEl exists, mount in the common container of [navEl, sideEl] so ONE seamless
+  // wallpaper spans across BOTH the leftmost nav rail AND #side!
+  if (navEl && navEl !== sideEl && !sideEl.contains(navEl)) {
+    const common = findLowestCommonAncestor(navEl, sideEl);
+    if (common && common !== document.body && common !== document.documentElement) {
+      const commonRect = common.getBoundingClientRect();
+      const sideRect = sideEl.getBoundingClientRect();
+      const hasMain = mainEl && common.contains(mainEl);
+      if (!hasMain && commonRect.width <= sideRect.width + 130) {
+        return { container: common, mode: 'exact' };
+      }
+      return { container: common, mode: 'bounded' };
+    }
+  }
+
+  const parent = sideEl.parentElement;
+  if (parent && (!mainEl || !parent.contains(mainEl))) {
+    const pRect = parent.getBoundingClientRect();
+    const sRect = sideEl.getBoundingClientRect();
+    if (pRect.width > 0 && sRect.width > 0 && pRect.width <= sRect.width + 120) {
+      return { container: parent, mode: 'exact' };
+    }
+  }
+
+  return { container: sideEl, mode: 'exact' };
+}
+
+function syncSidebarMediaGeometry() {
+  if (!sidebarOverlay || !sidebarContainerEl) return;
+  if (sidebarContainerMode === 'exact') {
+    sidebarOverlay.style.left = '0px';
+    sidebarOverlay.style.right = '0px';
+    sidebarOverlay.style.width = '100%';
+    return;
+  }
+  const sideEl = document.querySelector(SEL.sidebarFull);
+  if (!sideEl) return;
+  const cRect = sidebarContainerEl.getBoundingClientRect();
+  const sRect = sideEl.getBoundingClientRect();
+  const nRect = navStripEl?.isConnected ? navStripEl.getBoundingClientRect() : null;
+  const leftEdge = nRect ? Math.min(nRect.left, sRect.left) : sRect.left;
+  const leftPx = Math.max(0, Math.round(leftEdge - cRect.left));
+  const rightPx = Math.max(leftPx, Math.round(sRect.right - cRect.left));
+  sidebarOverlay.style.left = `${leftPx}px`;
+  sidebarOverlay.style.right = 'auto';
+  sidebarOverlay.style.width = `${rightPx - leftPx}px`;
+}
+
+function detectCurrentChatName() {
+  const explicit = document.querySelector('[data-testid="conversation-info-header-chat-title"]');
+  if (explicit) {
+    const t = explicit.textContent?.trim();
+    if (t) return t;
+  }
+
+  const header = document.querySelector('#main header');
+  if (!header) return null;
+
+  const spans = header.querySelectorAll('span[dir="auto"], h1, h2');
+  for (const sp of spans) {
+    const txt = sp.textContent?.trim();
+    if (!txt) continue;
+    if (NON_TITLE_STATUS_RE.test(txt)) continue;
+    return txt;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// STORAGE & PRE-WARMING
+// ---------------------------------------------------------------------------
+async function loadStorage() {
+  log('Loading storage');
+  await migrateLegacyStorageIfNeeded().catch((e) => warn('Migration check warning:', e));
+  const result = await chrome.storage.local.get(['globalSettings', 'chatWallpapers']);
+  globalSettings = mergeDefaults(result.globalSettings);
+  chatSettings = result.chatWallpapers || {};
+}
+
+async function persistChatSettings(chatName, data) {
+  chatSettings[chatName] = data;
+  await chrome.storage.local.set({ chatWallpapers: chatSettings });
+}
+
+async function deleteChatSettings(chatName) {
+  const existing = chatSettings[chatName];
+  const oldMediaId = existing?.wallpaperMediaId;
+  delete chatSettings[chatName];
+  await chrome.storage.local.set({ chatWallpapers: chatSettings });
+  if (oldMediaId) {
+    const refs = collectReferencedMediaIds(globalSettings, chatSettings);
+    if (!refs.has(oldMediaId)) {
+      disposePooledVideo(oldMediaId);
+      urlManager.invalidateKey(oldMediaId);
+      await deleteMediaKeys([oldMediaId]);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// VIDEO LIFECYCLE, POOLING & HOVER PRE-WARMING
+// ---------------------------------------------------------------------------
+function shouldVideosPlay() {
+  if (!globalSettings.enabled) return false;
+  if (globalSettings.pauseVideoWhenHidden !== false && document.hidden) return false;
+  if (globalSettings.pauseVideoWhenUnfocused && !document.hasFocus()) return false;
+  return true;
+}
+
+function pauseVideoIntentionally(videoEl) {
+  if (!videoEl) return;
+  clearTimeout(videoEl._waPlayRetryTimer);
+  clearTimeout(videoEl._waPauseRecoverTimer);
+  videoEl.dataset.waPausedByExt = '1';
+  if (!videoEl.paused) videoEl.pause();
+}
+
+function safePlayVideo(videoEl, attempt = 0) {
+  if (!videoEl || videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+  if (!shouldVideosPlay()) return;
+
+  clearTimeout(videoEl._waPlayRetryTimer);
+  delete videoEl.dataset.waPausedByExt;
+
+  const p = videoEl.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch(() => {
+      if (videoEl.dataset.disposed === '1' || !videoEl.isConnected || !shouldVideosPlay()) return;
+      if (attempt >= 3) return;
+      const delays = [150, 400, 1000];
+      videoEl._waPlayRetryTimer = setTimeout(() => {
+        safePlayVideo(videoEl, attempt + 1);
+      }, delays[attempt] || 1000);
     });
   }
 }
 
-// Manual diagnostic: run waThemesDebugBubbles() from DevTools. Content
-// scripts live in an isolated world, so first switch the console context
-// dropdown (top-left of the Console panel) from "top" to "WhatsApp Themes".
+let videoWatchdogTimer = null;
+function ensureVideoWatchdog() {
+  const hasActiveVideo = Boolean(
+    bgOverlay?.querySelector('video') || sidebarOverlay?.querySelector('video')
+  );
+  if (!hasActiveVideo) {
+    if (videoWatchdogTimer) {
+      clearInterval(videoWatchdogTimer);
+      videoWatchdogTimer = null;
+    }
+    return;
+  }
+  if (videoWatchdogTimer) return;
+  videoWatchdogTimer = setInterval(() => {
+    if (!bgOverlay?.querySelector('video') && !sidebarOverlay?.querySelector('video')) {
+      clearInterval(videoWatchdogTimer);
+      videoWatchdogTimer = null;
+      return;
+    }
+    syncVideoPlaybackState();
+  }, 2500);
+}
+
+function configureWallpaperVideoElement(v) {
+  v.className = 'wa-wp-media';
+  v.autoplay = true;
+  v.loop = true;
+  v.muted = true;
+  v.defaultMuted = true;
+  v.setAttribute('muted', '');
+  v.playsInline = true;
+  v.setAttribute('playsinline', '');
+  v.disablePictureInPicture = true;
+  v.preload = 'auto';
+}
+
+function attachVideoHandlers(videoEl, mediaRef, slot) {
+  if (videoEl._waHandlersAttached) return;
+  videoEl._waHandlersAttached = true;
+
+  const controller = new AbortController();
+  const { signal } = controller;
+  let retryCount = 0;
+
+  videoEl._waAbort = () => controller.abort();
+
+  videoEl.addEventListener('ended', () => {
+    if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+    videoEl.currentTime = 0;
+    safePlayVideo(videoEl);
+  }, { signal });
+
+  videoEl.addEventListener('canplay', () => {
+    if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+    if (videoEl.paused && shouldVideosPlay()) safePlayVideo(videoEl);
+  }, { signal });
+
+  videoEl.addEventListener('stalled', () => {
+    if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+    if (shouldVideosPlay()) safePlayVideo(videoEl);
+  }, { signal });
+
+  // Recover automatically if Chrome or WhatsApp unexpectedly pauses the wallpaper video
+  videoEl.addEventListener('pause', () => {
+    if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+    if (videoEl.dataset.waPausedByExt === '1') return;
+    if (!shouldVideosPlay()) return;
+    clearTimeout(videoEl._waPauseRecoverTimer);
+    videoEl._waPauseRecoverTimer = setTimeout(() => {
+      if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+      if (videoEl.paused && shouldVideosPlay()) {
+        safePlayVideo(videoEl);
+      }
+    }, 80);
+  }, { signal });
+
+  videoEl.addEventListener('error', () => {
+    if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+    if (retryCount >= 2) {
+      warn(`Video permanently failed after retries (slot: ${slot})`);
+      return;
+    }
+    retryCount += 1;
+    const delay = retryCount * 1000;
+    setTimeout(async () => {
+      if (videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+      try {
+        const key = getMediaKey(mediaRef);
+        urlManager.invalidateKey(key);
+        const media = await urlManager.resolveMedia(slot, mediaRef);
+        if (!media?.url || videoEl.dataset.disposed === '1' || !videoEl.isConnected) return;
+        videoEl.src = media.url;
+        videoEl.load();
+        safePlayVideo(videoEl);
+      } catch (e) {
+        warn(`Video retry ${retryCount} failed (slot: ${slot}):`, e);
+      }
+    }, delay);
+  }, { signal });
+}
+
+function disposeVideoElement(videoEl) {
+  if (!videoEl) return;
+  videoEl.dataset.disposed = '1';
+  clearTimeout(videoEl._waPlayRetryTimer);
+  clearTimeout(videoEl._waPauseRecoverTimer);
+  videoEl._waAbort?.();
+  pauseVideoIntentionally(videoEl);
+  videoEl.removeAttribute('src');
+  videoEl.load();
+}
+
+function disposePooledVideo(mediaKey) {
+  if (!mediaKey) return;
+  const v = videoPool.get(mediaKey);
+  if (v) {
+    videoPool.delete(mediaKey);
+    disposeVideoElement(v);
+  }
+}
+
+function clearVideoPool() {
+  for (const v of videoPool.values()) {
+    disposeVideoElement(v);
+  }
+  videoPool.clear();
+}
+
+function parkVideoInPool(mediaKey, videoEl) {
+  if (!videoEl || videoEl.dataset.disposed === '1') return;
+  if (!mediaKey) {
+    disposeVideoElement(videoEl);
+    return;
+  }
+  pauseVideoIntentionally(videoEl);
+  if (videoEl.parentNode) videoEl.parentNode.removeChild(videoEl);
+
+  if (videoPool.has(mediaKey)) {
+    const existing = videoPool.get(mediaKey);
+    if (existing !== videoEl) disposeVideoElement(existing);
+    videoPool.delete(mediaKey);
+  }
+  videoPool.set(mediaKey, videoEl);
+
+  while (videoPool.size > MAX_VIDEO_POOL) {
+    const oldestKey = videoPool.keys().next().value;
+    if (oldestKey === mediaKey) break;
+    disposePooledVideo(oldestKey);
+  }
+}
+
+function takeOrCreateVideo(mediaKey, objectUrl, mediaRef, slot) {
+  let v = mediaKey ? videoPool.get(mediaKey) : null;
+  if (v && v.dataset.disposed !== '1') {
+    videoPool.delete(mediaKey);
+    delete v.dataset.waPausedByExt;
+    return { video: v, fromPool: true };
+  }
+
+  v = document.createElement('video');
+  configureWallpaperVideoElement(v);
+  v.src = objectUrl;
+  attachVideoHandlers(v, mediaRef, slot);
+  return { video: v, fromPool: false };
+}
+
+async function prewarmMediaRef(mediaRef, { warmVideoElement = false } = {}) {
+  if (!globalSettings.enabled || !mediaRef) return;
+  const key = getMediaKey(mediaRef);
+  if (!key) return;
+  const entry = await urlManager.resolveMedia(null, mediaRef).catch(() => null);
+  if (!entry?.url) return;
+
+  if (warmVideoElement && mediaRef.type === 'video' && !videoPool.has(key) && activeChatWpState.mediaKey !== key) {
+    const v = document.createElement('video');
+    configureWallpaperVideoElement(v);
+    v.autoplay = false;
+    v.src = entry.url;
+    attachVideoHandlers(v, mediaRef, 'chat');
+    v.load();
+    parkVideoInPool(key, v);
+  }
+}
+
+function scheduleIdlePrewarm() {
+  const run = async () => {
+    if (!globalSettings.enabled) return;
+    if (globalSettings.globalWallpaper) {
+      await prewarmMediaRef(globalSettings.globalWallpaper, { warmVideoElement: false });
+    }
+    const entries = Object.values(chatSettings)
+      .filter((cs) => cs?.wallpaperMediaId)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, 4);
+
+    for (const cs of entries) {
+      await prewarmMediaRef(
+        { mediaId: cs.wallpaperMediaId, type: cs.wallpaperType },
+        { warmVideoElement: cs.wallpaperType === 'video' }
+      );
+    }
+  };
+
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(() => { run(); }, { timeout: 1500 });
+  } else {
+    setTimeout(run, 600);
+  }
+}
+
+function setupHoverPrewarm() {
+  if (document.documentElement.dataset.waHoverPrewarm === '1') return;
+  document.documentElement.dataset.waHoverPrewarm = '1';
+
+  const warmCard = (e) => {
+    if (!globalSettings.enabled) return;
+    const card = e.target?.closest?.(SEL.chatListItem);
+    if (!card || card === lastWarmedCard) return;
+    lastWarmedCard = card;
+    const titleNode = card.querySelector('span[title], [dir="auto"]');
+    const name = titleNode?.getAttribute?.('title')?.trim() || titleNode?.textContent?.trim();
+    if (!name || name === currentChatName) return;
+    const cs = chatSettings[name];
+    if (cs?.wallpaperMediaId && cs.wallpaperType) {
+      prewarmMediaRef(
+        { mediaId: cs.wallpaperMediaId, type: cs.wallpaperType },
+        { warmVideoElement: cs.wallpaperType === 'video' }
+      );
+    }
+  };
+
+  document.addEventListener('pointerdown', warmCard, { capture: true, passive: true });
+  document.addEventListener('pointerenter', warmCard, { capture: true, passive: true });
+}
+
+function syncVideoPlaybackState() {
+  const playAllowed = shouldVideosPlay();
+
+  for (const overlay of [bgOverlay, sidebarOverlay]) {
+    const v = overlay?.querySelector('video');
+    if (!v || v.dataset.disposed === '1' || !v.isConnected) continue;
+    if (!playAllowed) {
+      pauseVideoIntentionally(v);
+    } else if (v.paused) {
+      safePlayVideo(v);
+    }
+  }
+  ensureVideoWatchdog();
+}
+
+let lastActivitySync = 0;
+function onUserActivityCheckVideo() {
+  const now = Date.now();
+  if (now - lastActivitySync < 500) return;
+  lastActivitySync = now;
+  syncVideoPlaybackState();
+}
+
+document.addEventListener('visibilitychange', () => {
+  syncVideoPlaybackState();
+  syncAtmosphere();
+  if (!document.hidden && (pendingBubbles.size > 0 || pendingAllBubbles)) {
+    flushRenderQueue();
+  }
+});
+window.addEventListener('focus', () => { syncVideoPlaybackState(); syncAtmosphere(); });
+window.addEventListener('blur', () => { syncVideoPlaybackState(); syncAtmosphere(); });
+document.addEventListener('pointerdown', onUserActivityCheckVideo, { capture: true, passive: true });
+document.addEventListener('keydown', onUserActivityCheckVideo, { capture: true, passive: true });
+
+// ---------------------------------------------------------------------------
+// GLOBAL CSS ENGINE (WDS TOKEN OVERRIDES + FLOATING GLASS + ANIMATIONS)
+// ---------------------------------------------------------------------------
+function updateRootCssVariables(s) {
+  const rootStyle = document.documentElement.style;
+  if (!s.enabled) {
+    const vars = [
+      '--wat-conv-header-bg', '--wat-conv-header-blur',
+      '--wat-footer-bg', '--wat-footer-blur',
+      '--wat-compose-box-bg', '--wat-compose-box-blur',
+      '--wat-chatlist-header-bg', '--wat-chatlist-header-blur',
+      '--wat-nav-bg', '--wat-nav-blur',
+      '--wat-card-bg', '--wat-card-blur',
+    ];
+    for (const v of vars) rootStyle.removeProperty(v);
+    return;
+  }
+
+  const perf = !!s.performanceMode;
+
+  const convAlpha = clamp(s.convHeaderOpacity ?? 100, 0, 100) / 100;
+  const convBlur = perf ? 0 : clamp(s.convHeaderBlur ?? 0, 0, 30);
+  rootStyle.setProperty('--wat-conv-header-bg', hexToRgba(s.headerColor || '#202c33', convAlpha));
+  rootStyle.setProperty('--wat-conv-header-blur', convBlur > 0 ? `blur(${convBlur}px) saturate(1.4)` : 'none');
+
+  const footAlpha = clamp(s.composeFooterOpacity ?? 100, 0, 100) / 100;
+  const footBlur = perf ? 0 : clamp(s.composeFooterBlur ?? 0, 0, 30);
+  rootStyle.setProperty('--wat-footer-bg', hexToRgba(s.composeFooterColor || '#202c33', footAlpha));
+  rootStyle.setProperty('--wat-footer-blur', footBlur > 0 ? `blur(${footBlur}px) saturate(1.4)` : 'none');
+
+  const boxAlpha = clamp(s.composeBoxOpacity ?? 100, 0, 100) / 100;
+  const boxBlur = perf ? 0 : clamp(s.composeBoxBlur ?? 0, 0, 30);
+  rootStyle.setProperty('--wat-compose-box-bg', hexToRgba(s.composeBoxColor || '#242626', boxAlpha));
+  rootStyle.setProperty('--wat-compose-box-blur', boxBlur > 0 ? `blur(${boxBlur}px) saturate(1.4)` : 'none');
+
+  const clAlpha = clamp(s.chatlistHeaderOpacity ?? 100, 0, 100) / 100;
+  const clBlur = perf ? 0 : clamp(s.chatlistHeaderBlur ?? 0, 0, 30);
+  rootStyle.setProperty('--wat-chatlist-header-bg', hexToRgba(s.chatlistHeaderColor || '#202c33', clAlpha));
+  rootStyle.setProperty('--wat-chatlist-header-blur', clBlur > 0 ? `blur(${clBlur}px) saturate(1.4)` : 'none');
+
+  const navAlpha = clamp(s.navStripOpacity ?? 100, 0, 100) / 100;
+  const navBlur = perf ? 0 : clamp(s.navStripBlur ?? 0, 0, 30);
+  rootStyle.setProperty('--wat-nav-bg', hexToRgba(s.navStripColor || '#202c33', navAlpha));
+  rootStyle.setProperty('--wat-nav-blur', navBlur > 0 ? `blur(${navBlur}px) saturate(1.4)` : 'none');
+
+  const cardAlpha = clamp(s.chatCardOpacity ?? 100, 0, 100) / 100;
+  const cardBlur = (!perf && s.chatCardBlur) ? clamp(s.chatCardBlurIntensity ?? 4, 0, 24) : 0;
+  rootStyle.setProperty('--wat-card-bg', hexToRgba(s.chatCardBgColor || '#1d1f1f', cardAlpha));
+  rootStyle.setProperty('--wat-card-blur', cardBlur > 0 ? `blur(${cardBlur}px)` : 'none');
+}
+
+function applyGlobalCSS() {
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'wa-theme-global-style';
+    (document.head || document.documentElement).appendChild(styleEl);
+  }
+
+  const s = globalSettings;
+  updateRootCssVariables(s);
+
+  if (!s.enabled) {
+    if (lastGlobalCssText !== '') {
+      styleEl.textContent = '';
+      lastGlobalCssText = '';
+    }
+    return;
+  }
+
+  tagAllStructuralRegions();
+
+  const parts = ['/* WA Themes v2 */'];
+  const animOn = Boolean(s.chatAnimations !== false && !s.performanceMode);
+
+  if (animOn) {
+    parts.push(`
+      @keyframes waThemeChatEnter {
+        from { opacity: 0; transform: translateY(8px); }
+        to   { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes waBubbleSend {
+        0%   { opacity: 0; transform: translateY(16px) scale(0.94); }
+        65%  { opacity: 1; transform: translateY(-2px) scale(1.012); }
+        100% { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes waBubbleReceive {
+        0%   { opacity: 0; transform: translateX(-14px) translateY(6px) scale(0.97); }
+        100% { opacity: 1; transform: translateX(0) translateY(0) scale(1); }
+      }
+      @keyframes waThemeWpFade {
+        from { opacity: 0; }
+        to   { opacity: 1; }
+      }
+      @keyframes waSendPulse {
+        0%   { box-shadow: 0 0 0 0 rgba(0, 217, 171, 0.5), 0 4px 20px rgba(0, 0, 0, 0.22); }
+        100% { box-shadow: 0 0 0 12px rgba(0, 217, 171, 0), 0 4px 20px rgba(0, 0, 0, 0.22); }
+      }
+      @keyframes waTypingBounce {
+        0%, 80%, 100% { background-position: 0px 5px, 8px 5px, 16px 5px; opacity: 0.6; }
+        20% { background-position: 0px 1px, 8px 5px, 16px 5px; opacity: 1; }
+        40% { background-position: 0px 5px, 8px 1px, 16px 5px; opacity: 1; }
+        60% { background-position: 0px 5px, 8px 5px, 16px 1px; opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .wa-chat-entering, [data-wa-pop], #wa-theme-bg-overlay, .wa-compose-send-pulse, [data-wa-typing="1"]::after {
+          animation: none !important;
+        }
+      }
+      #wa-theme-bg-overlay {
+        animation: waThemeWpFade 0.22s ease;
+      }
+      .wa-chat-entering {
+        animation: waThemeChatEnter 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      [data-wa-pop="out"] {
+        animation: waBubbleSend 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      [data-wa-pop="in"] {
+        animation: waBubbleReceive 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .wa-compose-send-pulse {
+        animation: waSendPulse 0.36s cubic-bezier(0.16, 1, 0.3, 1) !important;
+      }
+      [data-wa-typing="1"] {
+        color: #38bdf8 !important;
+        font-weight: 500 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+      }
+      [data-wa-typing="1"]::after {
+        content: "";
+        display: inline-block;
+        width: 22px;
+        height: 10px;
+        margin-left: 6px;
+        flex-shrink: 0;
+        background-image:
+          radial-gradient(circle, #00d9ab 2.1px, transparent 2.7px),
+          radial-gradient(circle, #38bdf8 2.1px, transparent 2.7px),
+          radial-gradient(circle, #00d9ab 2.1px, transparent 2.7px);
+        background-size: 6px 10px;
+        background-repeat: no-repeat;
+        background-position: 0px 5px, 8px 5px, 16px 5px;
+        animation: waTypingBounce 1.15s infinite ease-in-out;
+      }
+    `);
+  }
+
+  if (s.fontFamily && /^[a-zA-Z0-9\s,'"-]+$/.test(s.fontFamily)) {
+    parts.push(`
+      ${SEL.chatPanel} .copyable-text,
+      ${SEL.chatPanel} span[dir="ltr"],
+      ${SEL.chatPanel} span[dir="auto"] {
+        font-family: ${s.fontFamily} !important;
+      }
+    `);
+  }
+
+  const fontSizeNum = Number(s.fontSize);
+  if (fontSizeNum && fontSizeNum !== 14) {
+    parts.push(`
+      ${SEL.chatPanel} .copyable-text {
+        font-size: ${clamp(fontSizeNum, 10, 24)}px !important;
+        line-height: 1.4 !important;
+      }
+    `);
+  }
+
+  // Conversation Header (override WDS wash tokens inside header so opacity 0..100 works cleanly)
+  parts.push(`
+    ${SEL.header} {
+      --WDS-surface-default: transparent !important;
+      --WDS-background-wash-plain: transparent !important;
+      --WDS-background-wash-inset: transparent !important;
+      background-color: var(--wat-conv-header-bg) !important;
+      backdrop-filter: var(--wat-conv-header-blur) !important;
+      -webkit-backdrop-filter: var(--wat-conv-header-blur) !important;
+      ${(s.convHeaderOpacity ?? 100) < 98 ? 'border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;' : ''}
+    }
+    ${SEL.header} div:not([role="button"]):not([role="menu"]) {
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+  `);
+
+  // Compose Footer ("Type a message" tray + single clean translucent typing capsule)
+  const footOpacity = s.composeFooterOpacity ?? 100;
+  const boxOpacity = s.composeBoxOpacity ?? 100;
+  const boxBlur = s.composeBoxBlur ?? 0;
+  parts.push(`
+    ${SEL.composeFooter} {
+      --WDS-systems-chat-surface-tray: transparent !important;
+      --WDS-systems-chat-surface-composer: transparent !important;
+      --WDS-surface-default: transparent !important;
+      --WDS-background-wash-plain: transparent !important;
+      --WDS-background-wash-inset: transparent !important;
+      --WDS-lines-outline-deemphasized: transparent !important;
+      --WDS-lines-outline-default: transparent !important;
+      --WDS-lines-divider: transparent !important;
+      background-color: var(--wat-footer-bg) !important;
+      backdrop-filter: var(--wat-footer-blur) !important;
+      -webkit-backdrop-filter: var(--wat-footer-blur) !important;
+      ${footOpacity < 98 && footOpacity > 0 ? 'border-top: 1px solid rgba(255, 255, 255, 0.08) !important;' : ''}
+    }
+    ${SEL.composeFooter} > div,
+    ${SEL.composeFooter} > div > div:not([data-wa-theme-compose-box="1"]):not(.xk7ee7b) {
+      background-color: transparent !important;
+      background-image: none !important;
+      border: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+    }
+    ${SEL.composeBox} {
+      --WDS-systems-chat-surface-composer: transparent !important;
+      --WDS-lines-outline-deemphasized: transparent !important;
+      --WDS-lines-outline-default: transparent !important;
+      background-color: var(--wat-compose-box-bg) !important;
+      backdrop-filter: var(--wat-compose-box-blur) !important;
+      -webkit-backdrop-filter: var(--wat-compose-box-blur) !important;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+      ${boxOpacity < 98 || boxBlur > 0 ? `
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        border-radius: 24px !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.22) !important;
+      ` : ''}
+    }
+    ${SEL.composeBox} div:not([role="button"]):not(button),
+    ${SEL.composeBox} [contenteditable="true"],
+    ${SEL.composeBox} [role="textbox"],
+    ${SEL.composeBox} [data-testid="compose-box"]:not([data-wa-theme-compose-box="1"]) {
+      background-color: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+      outline: 0 none transparent !important;
+    }
+    ${SEL.composeBox}:focus-within {
+      border-color: rgba(0, 217, 171, 0.56) !important;
+      box-shadow: 0 0 0 1px rgba(0, 217, 171, 0.22), 0 6px 24px rgba(0, 0, 0, 0.28) !important;
+    }
+  `);
+
+  // Left Nav Strip (override WDS nav-bar surface token .xdwp13e + wrappers)
+  parts.push(`
+    ${SEL.navStrip} {
+      --WDS-components-surface-nav-bar: transparent !important;
+      --navbar-background: transparent !important;
+      --WDS-surface-default: transparent !important;
+      --WDS-background-wash-plain: transparent !important;
+      --WDS-background-wash-inset: transparent !important;
+      background-color: var(--wat-nav-bg) !important;
+      backdrop-filter: var(--wat-nav-blur) !important;
+      -webkit-backdrop-filter: var(--wat-nav-blur) !important;
+      ${(s.navStripOpacity ?? 100) < 98 ? 'border-right: 1px solid rgba(255, 255, 255, 0.08) !important;' : ''}
+    }
+    ${SEL.navStrip} > div,
+    ${SEL.navStrip} > div > div,
+    ${SEL.navStrip} > header,
+    ${SEL.navStrip} .xdwp13e {
+      --WDS-components-surface-nav-bar: transparent !important;
+      --navbar-background: transparent !important;
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+    ${SEL.navStrip} button,
+    ${SEL.navStrip} [role="button"] {
+      transition: transform 0.14s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    ${SEL.navStrip} [aria-selected="true"],
+    ${SEL.navStrip} [aria-pressed="true"] {
+      background-color: rgba(255, 255, 255, 0.12) !important;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+    }
+    ${SEL.navStrip} button:hover,
+    ${SEL.navStrip} [role="button"]:hover {
+      background-color: rgba(255, 255, 255, 0.09) !important;
+      transform: scale(1.06);
+    }
+    ${SEL.navStrip} button:active,
+    ${SEL.navStrip} [role="button"]:active {
+      transform: scale(0.92);
+    }
+  `);
+
+  // Chatlist Header ("WhatsApp" top bar)
+  parts.push(`
+    ${SEL.chatlistHeader} {
+      --WDS-surface-default: transparent !important;
+      --WDS-background-wash-plain: transparent !important;
+      --WDS-background-wash-inset: transparent !important;
+      background-color: var(--wat-chatlist-header-bg) !important;
+      backdrop-filter: var(--wat-chatlist-header-blur) !important;
+      -webkit-backdrop-filter: var(--wat-chatlist-header-blur) !important;
+    }
+    ${SEL.chatlistHeader} div:not([role="button"]):not([role="menu"]) {
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+  `);
+
+  // Sidebar solid color fallback when no sidebar wallpaper is set
+  if (s.sidebarColor && !s.sidebarWallpaper) {
+    const sbCol = normalizeHex(s.sidebarColor, '#111b21');
+    parts.push(`
+      ${SEL.sidebarFull}, ${SEL.leftPanel} {
+        --WDS-surface-default: ${sbCol} !important;
+        --WDS-background-wash-plain: ${sbCol} !important;
+        --WDS-background-wash-inset: ${sbCol} !important;
+        background-color: ${sbCol} !important;
+      }
+    `);
+  }
+
+  // Optional hide "Get WhatsApp for Windows" banner & clear elevated surface tokens on it
+  if (s.hideGetAppBanner) {
+    parts.push(`
+      [data-wa-theme-promo="1"] {
+        display: none !important;
+      }
+    `);
+  } else {
+    parts.push(`
+      [data-wa-theme-promo="1"],
+      [data-wa-theme-promo="1"] > div,
+      [data-wa-theme-promo="1"] > div > div {
+        --WDS-surface-default: transparent !important;
+        --WDS-surface-elevated-default: transparent !important;
+        --WDS-surface-elevated-emphasized: transparent !important;
+      }
+    `);
+  }
+
+  // Chat Cards (single clean floating glass card without nested borders or dividers)
+  const isFloating = Boolean(s.floatingCards);
+  const hasGlassRim = Boolean(s.glassRim !== false);
+  const cardTranslucent = (s.chatCardOpacity ?? 100) < 98;
+  parts.push(`
+    ${isFloating || cardTranslucent ? `
+      #pane-side {
+        --WDS-lines-divider: transparent !important;
+        --WDS-lines-outline-deemphasized: transparent !important;
+        --WDS-lines-outline-default: transparent !important;
+      }
+    ` : ''}
+    ${SEL.chatListItem} {
+      --WDS-lines-divider: transparent !important;
+      --WDS-lines-outline-deemphasized: transparent !important;
+      --WDS-lines-outline-default: transparent !important;
+      background-color: var(--wat-card-bg) !important;
+      backdrop-filter: var(--wat-card-blur) !important;
+      -webkit-backdrop-filter: var(--wat-card-blur) !important;
+      transition: transform 0.14s ease, filter 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+      ${isFloating ? `
+        border-radius: 10px !important;
+        margin: 4px 8px !important;
+        width: calc(100% - 16px) !important;
+      ` : ''}
+      ${hasGlassRim && cardTranslucent ? `
+        border: 1px solid rgba(255, 255, 255, 0.08) !important;
+      ` : ''}
+    }
+    /* Never let inner row/listitem/cell wrappers draw a second card margin or border */
+    ${SEL.chatListItem} [data-testid="cell-frame-container"],
+    ${SEL.chatListItem} [role="listitem"],
+    ${SEL.chatListItem} [role="row"],
+    ${SEL.chatListItem} [role="gridcell"] {
+      margin: 0 !important;
+      width: 100% !important;
+      border: none !important;
+      border-radius: 0 !important;
+      background-color: transparent !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+    }
+    ${SEL.chatListItem} > div,
+    ${SEL.chatListItem} > div > div {
+      background-color: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+      outline: none !important;
+    }
+    ${SEL.chatListItem}:hover {
+      filter: brightness(1.09);
+      ${animOn ? 'transform: translateX(2px);' : ''}
+    }
+    ${SEL.chatListItem}:active {
+      ${animOn ? 'transform: scale(0.988);' : ''}
+    }
+    ${SEL.chatListItem}[aria-selected="true"] {
+      box-shadow: inset 3px 0 0 #00d9ab${hasGlassRim ? ', inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.24)' : ''};
+    }
+  `);
+
+  // Glass Rim (optical top specular sheen), WCAG Auto-Contrast Text/Meta/Icons, and Translucent Bubble Tails
+  if (hasGlassRim) {
+    parts.push(`
+      [data-wa-theme-bg="1"][data-wa-translucent-surface="1"] {
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 6px 22px rgba(0, 0, 0, 0.22) !important;
+      }
+    `);
+  }
+
+  parts.push(`
+    [data-wa-contrast="dark"],
+    [data-wa-contrast="dark"] .copyable-text,
+    [data-wa-contrast="dark"] .copyable-text *,
+    [data-wa-contrast="dark"] span[dir="ltr"],
+    [data-wa-contrast="dark"] span[dir="auto"] {
+      color: #111b21 !important;
+      text-shadow: none !important;
+    }
+    [data-wa-contrast="dark"] [data-testid="msg-meta"],
+    [data-wa-contrast="dark"] [data-testid="msg-meta"] span,
+    [data-wa-contrast="dark"] [data-testid="msg-meta"] svg,
+    [data-wa-contrast="dark"] [data-icon*="check"],
+    [data-wa-contrast="dark"] [data-icon*="msg-time"] {
+      color: rgba(17, 27, 33, 0.72) !important;
+      fill: rgba(17, 27, 33, 0.72) !important;
+    }
+    [data-wa-contrast="shadow"] .copyable-text,
+    [data-wa-contrast="shadow"] span[dir="ltr"],
+    [data-wa-contrast="shadow"] span[dir="auto"] {
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.56) !important;
+    }
+  `);
+
+  if (s.hideTranslucentTails !== false) {
+    parts.push(`
+      [data-wa-translucent="1"] [data-testid="tail-out"],
+      [data-wa-translucent="1"] [data-testid="tail-in"],
+      [data-wa-translucent="1"] [data-icon="tail-out"],
+      [data-wa-translucent="1"] [data-icon="tail-in"] {
+        opacity: 0 !important;
+      }
+    `);
+  }
+
+  // Antigravity Zen UI: slim translucent scrollbars, airy bubble radii, frosted quotes & chips
+  if (s.zenUiMode) {
+    parts.push(`
+      #pane-side::-webkit-scrollbar,
+      ${SEL.chatPanel}::-webkit-scrollbar {
+        width: 5px !important;
+      }
+      #pane-side::-webkit-scrollbar-track,
+      ${SEL.chatPanel}::-webkit-scrollbar-track {
+        background: transparent !important;
+      }
+      #pane-side::-webkit-scrollbar-thumb,
+      ${SEL.chatPanel}::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.16) !important;
+        border-radius: 99px !important;
+      }
+      #pane-side::-webkit-scrollbar-thumb:hover,
+      ${SEL.chatPanel}::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.28) !important;
+      }
+      [data-wa-theme-bg="1"] {
+        border-radius: 16px !important;
+        transition: filter 0.15s ease, transform 0.15s ease;
+      }
+      [data-wa-theme-bg="1"]:hover {
+        filter: brightness(1.04);
+      }
+      #main [data-testid="quoted-message"],
+      #main .quoted-mention {
+        border-radius: 9px !important;
+        overflow: hidden !important;
+      }
+      #main {
+        --WDS-systems-bubble-surface-overlay: rgba(8, 12, 18, 0.28) !important;
+        --WDS-systems-bubble-outline: transparent !important;
+        --WDS-lines-divider: rgba(255, 255, 255, 0.06) !important;
+      }
+      #side {
+        --WDS-lines-divider: rgba(255, 255, 255, 0.06) !important;
+        --WDS-lines-outline-deemphasized: rgba(255, 255, 255, 0.10) !important;
+      }
+      #side [role="tablist"] button,
+      #side [role="tab"],
+      #side .filter-pill {
+        backdrop-filter: blur(8px) !important;
+        border: 1px solid rgba(255, 255, 255, 0.08) !important;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }
+    `);
+  }
+
+  const nextCss = parts.join('\n');
+  if (nextCss !== lastGlobalCssText) {
+    styleEl.textContent = nextCss;
+    lastGlobalCssText = nextCss;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// BUBBLE COLOUR ENGINE (BATCHED READ-THEN-WRITE + AUTO CONTRAST)
+// ---------------------------------------------------------------------------
+function resolvedBubbleSettings(isOut) {
+  const cs = currentChatName ? chatSettings[currentChatName] : null;
+  const gs = globalSettings;
+
+  const useOverride = isOut ? !!cs?.overrideOutBubble : !!cs?.overrideInBubble;
+  const colour = useOverride
+    ? (isOut ? cs?.outBubbleColor : cs?.inBubbleColor) ?? (isOut ? gs.outBubbleColor : gs.inBubbleColor)
+    : (isOut ? gs.outBubbleColor : gs.inBubbleColor);
+  const opacity = clamp(
+    useOverride
+      ? (isOut ? cs?.outBubbleOpacity : cs?.inBubbleOpacity) ?? (isOut ? gs.outBubbleOpacity : gs.inBubbleOpacity) ?? 100
+      : (isOut ? gs.outBubbleOpacity : gs.inBubbleOpacity) ?? 100,
+    0,
+    100
+  );
+  const rawBlur = useOverride
+    ? (isOut ? cs?.blurOutBubble : cs?.blurInBubble) ?? (isOut ? gs.blurOutBubble : gs.blurInBubble) ?? false
+    : (isOut ? gs.blurOutBubble : gs.blurInBubble) ?? false;
+  const rawBlurPx = clamp(cs?.bubbleBlurIntensity ?? gs.blurIntensity ?? 8, 0, 30);
+  const blurPx = gs.performanceMode ? 0 : rawBlurPx;
+  const doBlur = Boolean(rawBlur && blurPx > 0);
+
+  let contrastMode = '';
+  if (gs.autoTextContrast !== false && colour) {
+    const backdrop = (gs.chatBgTintOpacity ?? 0) > 0 ? (gs.chatBgTintColor || '#101820') : '#101820';
+    contrastMode = computeContrastMode(colour, opacity, backdrop);
+  }
+
+  return { colour, opacity, doBlur, blurPx, contrastMode };
+}
+
+function canonicalBubbleEl(el) {
+  if (!el || el.nodeType !== Node.ELEMENT_NODE) return null;
+  if (el.classList.contains('message-out') || el.classList.contains('message-in')) return el;
+  const outer = el.closest?.('.message-out, .message-in');
+  if (outer) return outer;
+  if (el.matches?.('div[data-testid="msg-container"]')) return el;
+  return el.closest?.('div[data-testid="msg-container"]') || null;
+}
+
+function detectBubbleDirectionNoLayout(bubbleEl) {
+  if (bubbleEl.classList.contains('message-out')) return 'out';
+  if (bubbleEl.classList.contains('message-in')) return 'in';
+
+  const root = bubbleEl.matches('[data-testid="msg-container"]')
+    ? bubbleEl
+    : bubbleEl.closest('[data-testid="msg-container"]') || bubbleEl;
+
+  if (root.querySelector('[data-testid="tail-out"], [data-icon="tail-out"], [data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-time"]')) {
+    return 'out';
+  }
+  if (root.querySelector('[data-testid="tail-in"], [data-icon="tail-in"]')) {
+    return 'in';
+  }
+  return null;
+}
+
+function detectBubbleDirectionGeometry(bubbleEl, panelCenterX) {
+  if (!panelCenterX) return 'unknown';
+  const rect = bubbleEl.getBoundingClientRect();
+  if (rect.width <= 0) return 'unknown';
+  return (rect.left + rect.width / 2) >= panelCenterX ? 'out' : 'in';
+}
+
+function findBubbleBgEl(bubbleEl) {
+  const cached = bubbleBgCache.get(bubbleEl);
+  if (cached && cached.isConnected) return cached;
+
+  for (const sel of BUBBLE_BG_SELECTORS) {
+    const el = bubbleEl.querySelector(sel);
+    if (el) {
+      bubbleBgCache.set(bubbleEl, el);
+      return el;
+    }
+  }
+
+  const textNode = bubbleEl.querySelector('.copyable-text, [data-pre-plain-text]');
+  if (textNode) {
+    let cur = textNode.parentElement;
+    while (cur && cur !== bubbleEl) {
+      const bg = getComputedStyle(cur).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+        bubbleBgCache.set(bubbleEl, cur);
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+  }
+
+  const fallbackSelectors = ['div[role="row"]', 'div[role="gridcell"]', 'div'];
+  for (const sel of fallbackSelectors) {
+    const el = bubbleEl.querySelector(sel);
+    if (!el) continue;
+    const bg = getComputedStyle(el).backgroundColor;
+    if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+      bubbleBgCache.set(bubbleEl, el);
+      return el;
+    }
+  }
+
+  return null;
+}
+
+function clearAllStampedStyles() {
+  for (const bgEl of stampedBgElements) {
+    if (!bgEl.isConnected) continue;
+    removeStyleIfPresent(bgEl, 'background-color');
+    removeStyleIfPresent(bgEl, 'backdrop-filter');
+    removeStyleIfPresent(bgEl, '-webkit-backdrop-filter');
+    delete bgEl.dataset.waThemeBg;
+    delete bgEl.dataset.waExpectedBg;
+    delete bgEl.dataset.waTranslucentSurface;
+    delete bgEl.dataset.waContrast;
+  }
+  stampedBgElements.clear();
+
+  document.querySelectorAll('[data-wa-translucent="1"], [data-wa-pop], [data-wa-typing="1"]').forEach((el) => {
+    delete el.dataset.waTranslucent;
+    delete el.dataset.waPop;
+    delete el.dataset.waTyping;
+  });
+  document.querySelectorAll('[data-wa-theme-compose-box="1"]').forEach((el) => {
+    el.removeAttribute('data-wa-theme-compose-box');
+    el.classList.remove('wa-compose-send-pulse');
+  });
+  composeBoxEl = null;
+}
+
+function scheduleRenderFlush() {
+  if (document.hidden) {
+    if (rafHandle !== null) {
+      cancelAnimationFrame(rafHandle);
+      rafHandle = null;
+      rafScheduled = false;
+    }
+    if (rafScheduled) return;
+    rafScheduled = true;
+    flushTimer = setTimeout(flushRenderQueue, 16);
+    return;
+  }
+  if (rafScheduled) return;
+  rafScheduled = true;
+  rafHandle = requestAnimationFrame(flushRenderQueue);
+}
+
+function queueAllVisibleBubbles() {
+  pendingAllBubbles = true;
+  scheduleRenderFlush();
+}
+
+function flushRenderQueue() {
+  rafScheduled = false;
+  rafHandle = null;
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  const t0 = performance.now();
+
+  const shouldSyncTyping = typingSyncQueued || pendingChatCheck || pendingAllBubbles;
+  typingSyncQueued = false;
+
+  if (pendingChatCheck) {
+    pendingChatCheck = false;
+    checkChatSwitch();
+  }
+
+  if (!globalSettings.enabled) {
+    pendingBubbles.clear();
+    pendingAllBubbles = false;
+    syncTypingIndicators();
+    lastBatchMs = Number((performance.now() - t0).toFixed(2));
+    return;
+  }
+
+  if (shouldSyncTyping) {
+    syncTypingIndicators();
+  }
+
+  let isBulkRepaint = false;
+  if (pendingAllBubbles) {
+    pendingAllBubbles = false;
+    isBulkRepaint = true;
+    const selector = SEL.bubbleSelectors.join(',');
+    document.querySelectorAll(selector).forEach((el) => {
+      const c = canonicalBubbleEl(el);
+      if (c) pendingBubbles.add(c);
+    });
+  }
+
+  if (pendingBubbles.size === 0) {
+    lastBatchMs = Number((performance.now() - t0).toFixed(2));
+    return;
+  }
+
+  // READ PHASE
+  const items = Array.from(pendingBubbles);
+  pendingBubbles.clear();
+
+  let panelCenterX = null;
+  const outSettings = resolvedBubbleSettings(true);
+  const inSettings = resolvedBubbleSettings(false);
+  const writePlan = [];
+
+  for (const bubbleEl of items) {
+    if (!bubbleEl.isConnected) continue;
+    let dir = detectBubbleDirectionNoLayout(bubbleEl);
+    if (!dir) {
+      if (panelCenterX === null) {
+        const panel = document.querySelector(SEL.chatPanel) || document.querySelector(SEL.main);
+        const pRect = panel?.getBoundingClientRect();
+        panelCenterX = pRect && pRect.width > 0 ? pRect.left + pRect.width / 2 : 0;
+      }
+      dir = detectBubbleDirectionGeometry(bubbleEl, panelCenterX);
+    }
+    if (dir === 'unknown') continue;
+
+    const bgEl = findBubbleBgEl(bubbleEl);
+    if (!bgEl) continue;
+
+    const cfg = dir === 'out' ? outSettings : inSettings;
+    if (!cfg.colour) continue;
+
+    writePlan.push({
+      bubbleEl,
+      bgEl,
+      rgba: hexToRgba(cfg.colour, cfg.opacity / 100),
+      blurStr: cfg.doBlur ? `blur(${cfg.blurPx}px)` : null,
+      isTranslucent: cfg.opacity < 100 || cfg.doBlur,
+      contrastMode: cfg.contrastMode,
+      popDir: !isBulkRepaint && bgEl.dataset.waThemeBg !== '1' && (Date.now() - lastChatSwitchAt > 350) ? dir : null,
+    });
+  }
+
+  // WRITE PHASE
+  const allowPop = Boolean(globalSettings.chatAnimations !== false && !globalSettings.performanceMode);
+
+  for (const item of writePlan) {
+    const { bubbleEl, bgEl, rgba, blurStr, isTranslucent, contrastMode, popDir } = item;
+    bgEl.dataset.waThemeBg = '1';
+    bgEl.dataset.waExpectedBg = rgba;
+    stampedBgElements.add(bgEl);
+
+    setImportantStyleIfChanged(bgEl, 'background-color', rgba);
+    if (blurStr) {
+      setImportantStyleIfChanged(bgEl, 'backdrop-filter', blurStr);
+      setImportantStyleIfChanged(bgEl, '-webkit-backdrop-filter', blurStr);
+    } else {
+      removeStyleIfPresent(bgEl, 'backdrop-filter');
+      removeStyleIfPresent(bgEl, '-webkit-backdrop-filter');
+    }
+
+    if (isTranslucent) {
+      bgEl.dataset.waTranslucentSurface = '1';
+      if (bubbleEl.dataset.waTranslucent !== '1') bubbleEl.dataset.waTranslucent = '1';
+    } else {
+      delete bgEl.dataset.waTranslucentSurface;
+      if (bubbleEl.dataset.waTranslucent) delete bubbleEl.dataset.waTranslucent;
+    }
+
+    if (contrastMode) {
+      if (bgEl.dataset.waContrast !== contrastMode) bgEl.dataset.waContrast = contrastMode;
+    } else if (bgEl.dataset.waContrast) {
+      delete bgEl.dataset.waContrast;
+    }
+
+    if (allowPop && popDir && !bubbleEl.dataset.waPop) {
+      bubbleEl.dataset.waPop = popDir;
+    }
+  }
+
+  if (writePlan.length > 0) surfaceScanDirty = true;
+  lastBatchMs = Number((performance.now() - t0).toFixed(2));
+}
+
 window.waThemesDebugBubbles = function waThemesDebugBubbles(limit = 12) {
   const selector = SEL.bubbleSelectors.join(',');
-  const bubbles = Array.from(document.querySelectorAll(selector)).slice(-limit);
-  const summary = bubbles.map((bubbleEl, index) => {
-    const direction = bubbleDirection(bubbleEl);
-    const isOut = direction === 'out';
+  const panel = document.querySelector(SEL.chatPanel) || document.querySelector(SEL.main);
+  const pRect = panel?.getBoundingClientRect();
+  const panelCenterX = pRect && pRect.width > 0 ? pRect.left + pRect.width / 2 : 0;
+
+  const seen = new Set();
+  const bubbles = [];
+  document.querySelectorAll(selector).forEach((el) => {
+    const c = canonicalBubbleEl(el);
+    if (c && !seen.has(c)) {
+      seen.add(c);
+      bubbles.push(c);
+    }
+  });
+
+  const summary = bubbles.slice(-limit).map((bubbleEl, index) => {
+    const dir = detectBubbleDirectionNoLayout(bubbleEl) || detectBubbleDirectionGeometry(bubbleEl, panelCenterX);
     const bgEl = findBubbleBgEl(bubbleEl);
     const bgStyle = bgEl ? getComputedStyle(bgEl) : null;
-    const settings = direction === 'unknown' ? null : resolvedBubbleSettings(isOut);
+    const cfg = dir === 'unknown' ? null : resolvedBubbleSettings(dir === 'out');
     return {
       index,
-      direction,
+      direction: dir,
       bubbleClass: bubbleEl.className,
       bgClass: bgEl?.className || null,
       computedBackground: bgStyle?.backgroundColor || null,
       inlineBackground: bgEl?.style.getPropertyValue('background-color') || null,
-      inlineBackgroundPriority: bgEl?.style.getPropertyPriority('background-color') || null,
-      text: bubbleEl.innerText?.trim().slice(0, 80) || '',
-      settings
+      text: bubbleEl.innerText?.trim().slice(0, 60) || '',
+      settings: cfg,
     };
   });
   console.table(summary);
   return summary;
 };
 
-function stampAllVisibleBubbles() {
-  log('Stamping all visible bubbles with selectors:', SEL.bubbleSelectors);
-  const selector = SEL.bubbleSelectors.join(',');
-  document.querySelectorAll(selector).forEach(stampBubbleColour);
-}
-
-function setupBubbleObserver() {
-  log('Setting up bubble observer with selectors:', SEL.bubbleSelectors);
-  if (bubbleObserver) {
-    bubbleObserver.disconnect();
-    bubbleObserver = null;
-  }
-  stampAllVisibleBubbles();
-  const selector = SEL.bubbleSelectors.join(',');
-  bubbleObserver = new MutationObserver((mutations) => {
-    for (const mut of mutations) {
-      if (mut.type === 'childList') {
-        for (const node of mut.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          if (node.matches(selector)) {
-            stampBubbleColour(node);
-          } else {
-            node.querySelectorAll?.(selector).forEach(stampBubbleColour);
-          }
-        }
-      }
-      if (mut.type === 'attributes' && mut.attributeName === 'style') {
-        const bubble = mut.target.closest?.(selector);
-        if (bubble) stampBubbleColour(bubble);
-      }
-    }
-  });
-  const panel = document.querySelector(SEL.chatPanel) || document.querySelector(SEL.main) || document.body;
-  bubbleObserver.observe(panel, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
-}
-
-// ---------------------------------------------------------------------------
-// CHAT CARD STAMPING
-// ---------------------------------------------------------------------------
-function resolvedChatCardStyle() {
-  const s = globalSettings;
-  const alpha = (s.chatCardOpacity ?? 100) / 100;
-  const rgba = hexToRgba(s.chatCardBgColor || '#1d1f1f', alpha);
-  const blur = s.chatCardBlur ? (s.chatCardBlurIntensity || 4) : 0;
-  return { rgba, blur };
-}
-
-function stampChatCard(el) {
-  if (!globalSettings.enabled) return;
-  const { rgba, blur } = resolvedChatCardStyle();
-  const targets = [el, ...el.querySelectorAll(':scope > div, :scope > div > div')];
-  for (const t of targets) {
-    if (t.style.getPropertyValue('background-color') !== rgba) {
-      t.style.setProperty('background-color', rgba, 'important');
-    }
-    if (blur > 0) {
-      t.style.setProperty('backdrop-filter', `blur(${blur}px)`, 'important');
-      t.style.setProperty('-webkit-backdrop-filter', `blur(${blur}px)`, 'important');
-    } else {
-      t.style.removeProperty('backdrop-filter');
-      t.style.removeProperty('-webkit-backdrop-filter');
-    }
-  }
-}
-
-function stampAllChatCards() {
-  log('Stamping all chat cards');
-  document.querySelectorAll(SEL.chatListItem).forEach(stampChatCard);
-}
-
-function setupChatCardObserver() {
-  log('Setting up chat card observer');
-  if (chatCardObserver) {
-    chatCardObserver.disconnect();
-    chatCardObserver = null;
-  }
-  stampAllChatCards();
-
-  chatCardObserver = new MutationObserver((mutations) => {
-    for (const mut of mutations) {
-      if (mut.type === 'childList') {
-        for (const node of mut.addedNodes) {
-          if (node.nodeType !== Node.ELEMENT_NODE) continue;
-          if (node.matches?.(SEL.chatListItem)) {
-            stampChatCard(node);
-          } else {
-            node.querySelectorAll?.(SEL.chatListItem).forEach(stampChatCard);
-          }
-        }
-      }
-      if (mut.type === 'attributes' && mut.attributeName === 'style') {
-        const el = mut.target;
-        const card = el.closest?.(SEL.chatListItem);
-        if (card) stampChatCard(card);
-      }
-    }
-  });
-
-  const chatList = document.querySelector(SEL.chatList)
-    || document.querySelector(SEL.leftPanel)
-    || document.querySelector(SEL.sidebarFull);
-  if (!chatList) {
-    warn('Chat list not found for observer');
-    return;
-  }
-
-  chatCardObserver.observe(chatList, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
-}
-
-function reapplyBubbleColours() {
-  log('Reapplying bubble colours');
-  if (bubbleObserver) {
-    bubbleObserver.disconnect();
-    bubbleObserver = null;
-  }
-  setupBubbleObserver();
-}
-
-// ---------------------------------------------------------------------------
-// CHAT BACKGROUND
-// ---------------------------------------------------------------------------
-async function applyPerChatBackground(chatName) {
-  log('Applying per-chat background for:', chatName);
-  removeBackgroundOverlay();
-  const cs = chatSettings[chatName] || {};
-
-  let wallpaper = null;
-
-  if (cs.wallpaperType === 'image' && cs.wallpaperData) {
-    wallpaper = { type: 'image', data: cs.wallpaperData, blur: cs.wallpaperBlur };
-  } else if (cs.wallpaperType === 'video' && cs.wallpaperData) {
-    wallpaper = { type: 'video', data: cs.wallpaperData, blur: cs.wallpaperBlur };
-  } else if (globalSettings.globalWallpaper) {
-    wallpaper = globalSettings.globalWallpaper;
-  }
-
-  if (wallpaper) {
-    await applyWallpaper(wallpaper);
-  } else {
-    log('No wallpaper found for chat');
-  }
-}
-
-async function applyWallpaper(wallpaper) {
-  log('Applying wallpaper, type:', wallpaper.type);
+window.waThemesDiagnostic = function waThemesDiagnostic() {
+  tagAllStructuralRegions();
+  const sideEl = document.querySelector(SEL.sidebarFull);
   const mainEl = document.querySelector(SEL.main);
-  if (!mainEl) {
-    warn('Main element not found for wallpaper');
+  const paneSide = document.querySelector(SEL.leftPanel);
+  const convHeader = document.querySelector(SEL.header);
+  const chatlistHeader = document.querySelector(SEL.chatlistHeader);
+  const composeFooter = document.querySelector(SEL.composeFooter);
+  const chatCardsCount = Array.from(document.querySelectorAll(SEL.chatListItem))
+    .filter((el) => !el.parentElement?.closest(SEL.chatListItem)).length;
+  const bubblesCount = document.querySelectorAll(SEL.bubbleSelectors.join(',')).length;
+
+  return {
+    version: '2.0.0',
+    enabled: !!globalSettings.enabled,
+    performanceMode: !!globalSettings.performanceMode,
+    currentChatName,
+    selectorsMatched: {
+      main: !!mainEl,
+      side: !!sideEl,
+      paneSide: !!paneSide,
+      navStrip: !!navStripEl,
+      convHeader: !!convHeader,
+      composeFooter: !!composeFooter,
+      composeBox: !!composeBoxEl,
+      chatlistHeader: !!chatlistHeader,
+      promoBanner: !!promoBannerEl,
+      chatCardsCount,
+      bubblesCount,
+    },
+    bgOverlayPresent: Boolean(bgOverlay && bgOverlay.isConnected),
+    sidebarOverlayPresent: Boolean(sidebarOverlay && sidebarOverlay.isConnected),
+    sidebarMode: sidebarContainerMode,
+    activeObjectUrls: urlManager.activeCount(),
+    pooledVideos: videoPool.size,
+    stampedBubblesTracked: stampedBgElements.size,
+    lastBatchMs,
+    perf: {
+      observerChecksSkipped,
+      lastDiffScope,
+    },
+    weather: getWeatherDiagnostic(),
+  };
+};
+
+// ---------------------------------------------------------------------------
+// CHAT WALLPAPER OVERLAY (INSTANT VIDEO POOL + POSTER + ISOLATION)
+// ---------------------------------------------------------------------------
+function suppressWABackground(on) {
+  if (!on) {
+    suppressStyleEl?.remove();
+    suppressStyleEl = null;
     return;
   }
-  removeBackgroundOverlay();
-
-  const overlay = document.createElement('div');
-  overlay.id = 'wa-theme-bg-overlay';
-  overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:0;overflow:hidden;pointer-events:none;';
-
-  if (wallpaper.type === 'image') {
-    overlay.style.backgroundImage = `url("${wallpaper.data}")`;
-    overlay.style.backgroundSize = 'cover';
-    overlay.style.backgroundPosition = 'center';
-    overlay.style.backgroundRepeat = 'no-repeat';
-    if (wallpaper.blur) {
-      overlay.style.filter = `blur(${globalSettings.blurIntensity || 8}px)`;
-      overlay.style.transform = 'scale(1.05)';
-    }
-  } else if (wallpaper.type === 'video') {
-    const url = wallpaper.data;
-    if (!url) {
-      warn('No video URL found for wallpaper');
-      return;
-    }
-
-    suppressWABackground(true);
-    const v = document.createElement('video');
-    v.src = url; v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
-    v.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
-      ${wallpaper.blur ? `filter:blur(${globalSettings.blurIntensity || 8}px);transform:scale(1.05);` : ''}`;
-    attachVideoHandlers(v, url, 'chat');
-    overlay.appendChild(v);
+  if (!suppressStyleEl || !suppressStyleEl.isConnected) {
+    suppressStyleEl = document.createElement('style');
+    suppressStyleEl.id = 'wa-theme-bg-suppress';
+    suppressStyleEl.textContent = `
+      ${SEL.main} {
+        --conversation-panel-background: transparent !important;
+        --WDS-systems-chat-background-wallpaper: transparent !important;
+        --WDS-systems-chat-background-wallpaper-RGB: 0, 0, 0 !important;
+        background-color: transparent !important;
+      }
+      ${SEL.chatBg},
+      ${SEL.main} [data-testid="conversation-panel-body"],
+      ${SEL.main} [data-testid="conversation-panel-messages"] {
+        background-image: none !important;
+        background-color: transparent !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(suppressStyleEl);
   }
-
-  if (wallpaper.type === 'image') suppressWABackground(true);
-
-  mainEl.style.position = 'relative';
-  mainEl.style.overflow = 'hidden';
-  mainEl.insertBefore(overlay, mainEl.firstChild);
-  bgOverlay = overlay;
-  log('Wallpaper applied successfully');
 }
 
-function removeBackgroundOverlay() {
+function removeBackgroundOverlay({ destroyVideos = false } = {}) {
   if (bgOverlay) {
-    log('Removing background overlay');
     const v = bgOverlay.querySelector('video');
     if (v) {
-      v.pause();
-      v.src = '';
-      v.load();
+      if (destroyVideos) disposeVideoElement(v);
+      else parkVideoInPool(activeChatWpState.mediaKey, v);
     }
     bgOverlay.remove();
     bgOverlay = null;
   }
+  if (destroyVideos) {
+    clearVideoPool();
+    urlManager.revokeAll();
+  } else {
+    urlManager.revokeSlot('chat');
+  }
+  activeChatWpState = { sig: null, mediaKey: null, type: null, mainEl: null };
   suppressWABackground(false);
+  ensureVideoWatchdog();
+
+  const mainEl = document.querySelector(SEL.main);
+  if (mainEl && mainEl.dataset.waThemeMain === '1') {
+    mainEl.style.removeProperty('isolation');
+    mainEl.style.removeProperty('position');
+    mainEl.style.removeProperty('overflow');
+    delete mainEl.dataset.waThemeMain;
+  }
 }
 
-function suppressWABackground(on) {
-  const id = 'wa-theme-bg-suppress';
-  document.getElementById(id)?.remove();
-  if (!on) return;
-  const el = document.createElement('style');
-  el.id = id;
-  el.textContent = `${SEL.chatBg}{background-image:none!important;background-color:transparent!important;}`;
-  document.head.appendChild(el);
+function updateOverlayFilterAndTint(overlay, blurPx, tintColor, tintOpacity) {
+  overlay.querySelectorAll('.wa-wp-media, .wa-wp-poster').forEach((node) => {
+    if (blurPx > 0) {
+      node.style.filter = `blur(${blurPx}px)`;
+      node.style.transform = 'scale(1.06)';
+    } else {
+      node.style.filter = '';
+      node.style.transform = '';
+    }
+  });
+
+  let tintEl = overlay.querySelector('.wa-wp-tint');
+  const alpha = clamp(tintOpacity ?? 0, 0, 100) / 100;
+  if (alpha > 0) {
+    if (!tintEl) {
+      tintEl = document.createElement('div');
+      tintEl.className = 'wa-wp-tint';
+      tintEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:1;';
+      overlay.appendChild(tintEl);
+    }
+    tintEl.style.backgroundColor = hexToRgba(tintColor || '#0b141a', alpha);
+  } else if (tintEl) {
+    tintEl.remove();
+  }
+}
+
+async function applyPerChatBackground(chatName) {
+  const gen = ++chatWpGeneration;
+
+  if (!globalSettings.enabled) {
+    removeBackgroundOverlay({ destroyVideos: true });
+    return;
+  }
+
+  const mainEl = document.querySelector(SEL.main);
+  if (!mainEl) {
+    removeBackgroundOverlay({ destroyVideos: false });
+    return;
+  }
+
+  const cs = chatName ? chatSettings[chatName] || {} : {};
+  let mediaRef = null;
+  let blur = false;
+  let tintColor = globalSettings.chatBgTintColor || '#0b141a';
+  let tintOpacity = globalSettings.chatBgTintOpacity ?? 0;
+
+  if ((cs.wallpaperType === 'image' || cs.wallpaperType === 'video') && (cs.wallpaperMediaId || cs.wallpaperData)) {
+    mediaRef = {
+      mediaId: cs.wallpaperMediaId || null,
+      data: cs.wallpaperData || null,
+      posterDataUrl: cs.wallpaperThumb || null,
+      type: cs.wallpaperType,
+    };
+    blur = !!cs.wallpaperBlur;
+    if (cs.wallpaperTintOpacity != null) {
+      tintOpacity = cs.wallpaperTintOpacity;
+      tintColor = cs.wallpaperTintColor || tintColor;
+    }
+  } else if (globalSettings.globalWallpaper) {
+    mediaRef = globalSettings.globalWallpaper;
+    blur = !!globalSettings.globalWallpaper.blur;
+  }
+
+  const blurPx = blur && !globalSettings.performanceMode ? clamp(globalSettings.blurIntensity || 8, 1, 30) : 0;
+  const mediaKey = getMediaKey(mediaRef);
+  const hasTintOnly = !mediaRef && clamp(tintOpacity, 0, 100) > 0;
+
+  if (!mediaRef && !hasTintOnly) {
+    removeBackgroundOverlay({ destroyVideos: false });
+    return;
+  }
+
+  const sig = `${mediaKey || 'none'}|${mediaRef?.type || 'tint'}|${blurPx}|${tintColor}|${tintOpacity}`;
+
+  // Reuse mounted overlay if same media is already active in #main
+  if (
+    bgOverlay &&
+    bgOverlay.isConnected &&
+    activeChatWpState.mainEl === mainEl &&
+    activeChatWpState.mediaKey === mediaKey &&
+    activeChatWpState.type === (mediaRef?.type || 'tint')
+  ) {
+    if (activeChatWpState.sig !== sig) {
+      updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity);
+      activeChatWpState.sig = sig;
+    }
+    syncVideoPlaybackState();
+    return;
+  }
+
+  let resolved = null;
+  if (mediaRef) {
+    resolved = await urlManager.resolveMedia('chat', mediaRef);
+    if (gen !== chatWpGeneration) return;
+    if (!resolved?.url) {
+      warn('Failed to resolve chat wallpaper media:', mediaKey);
+      removeBackgroundOverlay({ destroyVideos: false });
+      return;
+    }
+  }
+
+  if (gen !== chatWpGeneration || !mainEl.isConnected) return;
+
+  // Park previous video in LRU pool instead of destroying it!
+  if (bgOverlay) {
+    const oldVid = bgOverlay.querySelector('video');
+    if (oldVid) parkVideoInPool(activeChatWpState.mediaKey, oldVid);
+    bgOverlay.remove();
+    bgOverlay = null;
+  }
+
+  const overlay = document.createElement('div');
+  overlay.id = 'wa-theme-bg-overlay';
+  overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:hidden;pointer-events:none;';
+
+  if (mediaRef?.type === 'image') {
+    const imgDiv = document.createElement('div');
+    imgDiv.className = 'wa-wp-media';
+    imgDiv.style.cssText = `position:absolute;inset:0;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+    overlay.appendChild(imgDiv);
+  } else if (mediaRef?.type === 'video') {
+    // Instant 0ms poster layer while cold video decodes
+    const posterSrc = resolved.posterDataUrl || mediaRef.posterDataUrl;
+    if (posterSrc) {
+      const poster = document.createElement('div');
+      poster.className = 'wa-wp-poster';
+      poster.style.cssText = `position:absolute;inset:0;background-image:url("${posterSrc}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+      overlay.appendChild(poster);
+    }
+
+    const { video: v, fromPool } = takeOrCreateVideo(mediaKey, resolved.url, mediaRef, 'chat');
+    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity 0.16s ease;';
+
+    if (fromPool || v.readyState >= 2) {
+      v.style.opacity = '1';
+    } else {
+      v.style.opacity = posterSrc ? '0' : '1';
+      v.addEventListener('loadeddata', () => { v.style.opacity = '1'; }, { once: true });
+    }
+
+    overlay.appendChild(v);
+  }
+
+  updateOverlayFilterAndTint(overlay, blurPx, tintColor, tintOpacity);
+
+  suppressWABackground(true);
+  mainEl.dataset.waThemeMain = '1';
+  setImportantStyleIfChanged(mainEl, 'isolation', 'isolate');
+  setImportantStyleIfChanged(mainEl, 'position', 'relative');
+  setImportantStyleIfChanged(mainEl, 'overflow', 'hidden');
+  mainEl.insertBefore(overlay, mainEl.firstChild);
+
+  bgOverlay = overlay;
+  activeChatWpState = { sig, mediaKey, type: mediaRef?.type || 'tint', mainEl };
+  syncVideoPlaybackState();
 }
 
 // ---------------------------------------------------------------------------
-// SIDEBAR BACKGROUND
-//
-// Both image and video wallpapers are injected as a dedicated element
-// (#wa-theme-sidebar-media) placed behind the sidebar content, which is
-// then made transparent by the injected style below. Images must NOT be
-// painted onto the container's own background: that same transparency CSS
-// (and potentially WhatsApp's own stylesheet) sets `background-image:
-// none !important` on elements in this area, which silently kills a
-// non-important inline background — exactly why image wallpapers used to
-// stay invisible while videos worked. A dedicated element is immune,
-// because no reset rule matches it.
+// SIDEBAR BACKGROUND (SPANS NAV RAIL + #SIDE WITH WDS TRANSPARENCY)
 // ---------------------------------------------------------------------------
+function removeSidebarBackground() {
+  if (sidebarResizeObserver) {
+    sidebarResizeObserver.disconnect();
+    sidebarResizeObserver = null;
+  }
+
+  for (const id of ['wa-theme-sidebar-media', 'wa-theme-sidebar-video']) {
+    const overlay = document.getElementById(id);
+    if (!overlay) continue;
+    const v = overlay.querySelector('video');
+    if (v) disposeVideoElement(v);
+    overlay.remove();
+  }
+
+  sidebarStyleEl?.remove();
+  sidebarStyleEl = null;
+  document.getElementById('wa-theme-sidebar-style')?.remove();
+  document.getElementById('wa-theme-sidebar-z')?.remove();
+  document.getElementById('wa-theme-sidebar-overlay')?.remove();
+
+  if (sidebarContainerEl) {
+    sidebarContainerEl.style.removeProperty('isolation');
+    sidebarContainerEl.style.removeProperty('position');
+    delete sidebarContainerEl.dataset.waThemeContainer;
+    sidebarContainerEl = null;
+  }
+
+  sidebarOverlay = null;
+  sidebarContainerMode = 'exact';
+  urlManager.revokeSlot('sidebar');
+  activeSidebarWpState = { sig: null, mediaKey: null, type: null, containerEl: null };
+  ensureVideoWatchdog();
+}
+
 async function applySidebarBackground() {
-  log('Applying sidebar background');
-  removeSidebarBackground();
+  const gen = ++sidebarWpGeneration;
+
+  if (!globalSettings.enabled) {
+    removeSidebarBackground();
+    return;
+  }
+
   const wp = globalSettings.sidebarWallpaper;
-  if (!wp) {
-    log('No sidebar wallpaper set');
-    return;
-  }
-  if (!wp.data) {
-    warn('Sidebar wallpaper has no data, skipping');
+  if (!wp || (!wp.mediaId && !wp.data)) {
+    removeSidebarBackground();
     return;
   }
 
-  const sideEl = await waitForElement(SEL.sidebarFull);
-  if (!sideEl) {
-    error('#side still not found after waiting');
+  const sideEl = document.querySelector(SEL.sidebarFull) || await waitForElement(SEL.sidebarFull, 15000);
+  if (gen !== sidebarWpGeneration || !sideEl) return;
+
+  tagAllStructuralRegions();
+  const { container, mode } = findSidebarWallpaperTarget(sideEl);
+  if (!container) return;
+
+  const blurPx = globalSettings.blurSidebar && !globalSettings.performanceMode
+    ? clamp(globalSettings.sidebarBlurIntensity ?? 8, 1, 30)
+    : 0;
+  const tintColor = globalSettings.sidebarTintColor || '#111b21';
+  const tintOpacity = globalSettings.sidebarTintOpacity ?? 0;
+  const mediaKey = getMediaKey(wp);
+  const sig = `${mediaKey}|${wp.type}|${blurPx}|${tintColor}|${tintOpacity}|${mode}`;
+
+  if (
+    sidebarOverlay &&
+    sidebarOverlay.isConnected &&
+    activeSidebarWpState.containerEl === container &&
+    activeSidebarWpState.mediaKey === mediaKey &&
+    activeSidebarWpState.type === wp.type
+  ) {
+    sidebarContainerMode = mode;
+    syncSidebarMediaGeometry();
+    if (activeSidebarWpState.sig !== sig) {
+      updateOverlayFilterAndTint(sidebarOverlay, blurPx, tintColor, tintOpacity);
+      activeSidebarWpState.sig = sig;
+    }
+    syncVideoPlaybackState();
     return;
   }
 
-  const container = sideEl.parentElement;
-  if (!container) {
-    error('Parent of #side not found');
+  const resolved = await urlManager.resolveMedia('sidebar', wp);
+  if (gen !== sidebarWpGeneration || !container.isConnected) return;
+  if (!resolved?.url) {
+    warn('Failed to resolve sidebar wallpaper media');
+    removeSidebarBackground();
     return;
   }
 
-  const blurPx = globalSettings.sidebarBlurIntensity || 8;
-  const doBlur = globalSettings.blurSidebar;
-  const tintA = (globalSettings.sidebarTintOpacity ?? 0) / 100;
-  const tintCol = globalSettings.sidebarTintColor || '#111b21';
+  if (sidebarOverlay) {
+    const oldVid = sidebarOverlay.querySelector('video');
+    if (oldVid) disposeVideoElement(oldVid);
+    sidebarOverlay.remove();
+    sidebarOverlay = null;
+  }
 
-  container.dataset.waThemeContainer = '1';
   sidebarContainerEl = container;
-  container.style.setProperty('position', 'relative', 'important');
-  container.style.setProperty('overflow', 'hidden', 'important');
+  sidebarContainerMode = mode;
+  container.dataset.waThemeContainer = '1';
+  setImportantStyleIfChanged(container, 'isolation', 'isolate');
+  setImportantStyleIfChanged(container, 'position', 'relative');
 
   const media = document.createElement('div');
   media.id = 'wa-theme-sidebar-media';
-  media.style.cssText = 'position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;';
-
-  // Blur goes on the inner element with a slight scale-up so the blurred
-  // edges bleed outside the clip instead of showing as a bright fringe.
-  const blurCss = doBlur ? `filter:blur(${blurPx}px);transform:scale(1.05);` : '';
+  media.style.cssText = 'position:absolute;top:0;bottom:0;left:0;z-index:-1;pointer-events:none;overflow:hidden;';
 
   if (wp.type === 'image') {
-    log('Applying image sidebar wallpaper');
-    const img = document.createElement('div');
-    img.style.cssText = `position:absolute;inset:0;background-image:url("${wp.data}");
-      background-size:cover;background-position:center;background-repeat:no-repeat;${blurCss}`;
-    media.appendChild(img);
+    const imgDiv = document.createElement('div');
+    imgDiv.className = 'wa-wp-media';
+    imgDiv.style.cssText = `position:absolute;inset:0;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+    media.appendChild(imgDiv);
   } else if (wp.type === 'video') {
-    log('Applying video sidebar wallpaper');
+    const posterSrc = resolved.posterDataUrl || wp.thumb;
+    if (posterSrc) {
+      const poster = document.createElement('div');
+      poster.className = 'wa-wp-poster';
+      poster.style.cssText = `position:absolute;inset:0;background-image:url("${posterSrc}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+      media.appendChild(poster);
+    }
     const v = document.createElement('video');
-    v.src = wp.data; v.autoplay = true; v.loop = true; v.muted = true; v.playsInline = true;
-    v.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:cover;${blurCss}`;
-    attachVideoHandlers(v, wp.data, 'sidebar');
+    configureWallpaperVideoElement(v);
+    v.src = resolved.url;
+    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;';
+    attachVideoHandlers(v, wp, 'sidebar');
     media.appendChild(v);
   } else {
     warn('Unknown sidebar wallpaper type:', wp.type);
     return;
   }
 
-  if (tintA > 0) {
-    const tint = document.createElement('div');
-    tint.style.cssText = `position:absolute;inset:0;pointer-events:none;
-      background-color:${hexToRgba(tintCol, tintA)};`;
-    media.appendChild(tint);
-  }
-
+  updateOverlayFilterAndTint(media, blurPx, tintColor, tintOpacity);
   container.insertBefore(media, container.firstChild);
   sidebarOverlay = media;
+  syncSidebarMediaGeometry();
 
-  const st = document.createElement('style');
-  st.id = 'wa-theme-sidebar-style';
-  st.textContent = `
-    [data-wa-theme-container] > *:not(#wa-theme-sidebar-media) {
-      position: relative !important; z-index: 1 !important;
-    }
-    #side,
-    ${SEL.leftPanel},
-    div:has(> [data-testid="chatlist-header"]),
-    [data-testid="chatlist-header"],
-    [data-testid="chatlist-header"] *,
-    [data-wa-theme-container] > header,
-    [data-wa-theme-container] > header *,
-    #side > div:not(#pane-side),
-    #side > div:not(#pane-side) *,
-    #side header {
-      background-color: transparent !important;
-      background-image: none !important;
-    }
-  `;
-  document.head.appendChild(st);
+  if (sidebarResizeObserver) sidebarResizeObserver.disconnect();
+  sidebarResizeObserver = new ResizeObserver(syncSidebarMediaGeometry);
+  sidebarResizeObserver.observe(sideEl);
+  sidebarResizeObserver.observe(container);
+  if (navStripEl && navStripEl !== container) sidebarResizeObserver.observe(navStripEl);
 
-  log('Sidebar wallpaper applied successfully');
-}
-
-function removeSidebarBackground() {
-  log('Removing sidebar background');
-  // 'wa-theme-sidebar-video' is the pre-1.1 id, removed for tabs that
-  // still carry an overlay injected by an older version of this script.
-  for (const id of ['wa-theme-sidebar-media', 'wa-theme-sidebar-video']) {
-    const overlay = document.getElementById(id);
-    if (!overlay) continue;
-    const v = overlay.querySelector('video');
-    if (v) {
-      v.pause();
-      v.src = '';
-      v.load();
-    }
-    overlay.remove();
+  // Override WDS wash tokens strictly inside #side & wrappers (never :root!)
+  // so headers/search/promo wrappers become transparent without breaking popovers.
+  if (!sidebarStyleEl || !sidebarStyleEl.isConnected) {
+    sidebarStyleEl = document.createElement('style');
+    sidebarStyleEl.id = 'wa-theme-sidebar-style';
+    sidebarStyleEl.textContent = `
+      [data-wa-theme-container="1"] {
+        background-color: transparent !important;
+      }
+      #side,
+      ${SEL.leftPanel},
+      ${SEL.leftPanel} > div,
+      ${SEL.chatList},
+      #side > div:not(header):not(#pane-side):not([data-testid="chatlist-header"]):not([data-testid="chat-list-header"]):not([data-wa-theme-clh="1"]):not([data-wa-theme-nav="1"]),
+      #side > div:not(header):not(#pane-side):not([data-testid="chatlist-header"]):not([data-testid="chat-list-header"]):not([data-wa-theme-clh="1"]):not([data-wa-theme-nav="1"]) > div,
+      #side > div:not(header):not(#pane-side):not([data-testid="chatlist-header"]):not([data-testid="chat-list-header"]):not([data-wa-theme-clh="1"]):not([data-wa-theme-nav="1"]) > div > div,
+      [data-wa-theme-promo="1"],
+      [data-wa-theme-promo="1"] > div,
+      [data-wa-theme-promo="1"] > div > div {
+        --WDS-surface-default: transparent !important;
+        --WDS-surface-default-RGB: 0, 0, 0 !important;
+        --WDS-surface-elevated-default: transparent !important;
+        --WDS-surface-elevated-emphasized: transparent !important;
+        --WDS-background-wash-plain: transparent !important;
+        --WDS-background-wash-plain-RGB: 0, 0, 0 !important;
+        --WDS-background-wash-inset: transparent !important;
+        --WDS-background-wash-inset-RGB: 0, 0, 0 !important;
+        --panel-background: transparent !important;
+        background-color: transparent !important;
+        background-image: none !important;
+      }
+      /* Single clean frosted search capsule (no nested inner bar or double outline) */
+      #side div:has(> [contenteditable="true"]):not(#pane-side *):not(:has(div > [contenteditable="true"])),
+      #side div:has(> input[type="text"]):not(:has(div > input[type="text"])) {
+        --WDS-lines-outline-deemphasized: transparent !important;
+        --WDS-lines-outline-default: transparent !important;
+        background-color: rgba(255, 255, 255, 0.08) !important;
+        border: 1px solid rgba(255, 255, 255, 0.10) !important;
+        border-radius: 12px !important;
+        box-shadow: none !important;
+      }
+      #side [role="textbox"],
+      #side input[type="text"] {
+        background-color: transparent !important;
+        border: none !important;
+        outline: none !important;
+        box-shadow: none !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(sidebarStyleEl);
   }
 
-  document.getElementById('wa-theme-sidebar-style')?.remove();
-
-  if (sidebarContainerEl) {
-    sidebarContainerEl.style.removeProperty('background-image');
-    sidebarContainerEl.style.removeProperty('background-size');
-    sidebarContainerEl.style.removeProperty('background-position');
-    sidebarContainerEl.style.removeProperty('background-repeat');
-    sidebarContainerEl.style.removeProperty('position');
-    sidebarContainerEl.style.removeProperty('overflow');
-    delete sidebarContainerEl.dataset.waThemeContainer;
-    sidebarContainerEl = null;
-  }
-
-  const sideEl = document.querySelector(SEL.sidebarFull);
-  if (sideEl) {
-    sideEl.style.removeProperty('background-image');
-    sideEl.style.removeProperty('background-size');
-    sideEl.style.removeProperty('background-position');
-    sideEl.style.removeProperty('background-repeat');
-    sideEl.style.removeProperty('position');
-    sideEl.style.removeProperty('overflow');
-  }
-
-  const paneEl = document.querySelector(SEL.leftPanel);
-  if (paneEl) {
-    paneEl.style.removeProperty('background-image');
-    paneEl.style.removeProperty('background-size');
-    paneEl.style.removeProperty('background-position');
-    paneEl.style.removeProperty('background-repeat');
-  }
-
-  sidebarOverlay = null;
-
-  document.getElementById('wa-theme-sidebar-z')?.remove();
-  document.getElementById('wa-theme-sidebar-overlay')?.remove();
+  activeSidebarWpState = { sig, mediaKey, type: wp.type, containerEl: container };
+  syncVideoPlaybackState();
 }
 
 // ---------------------------------------------------------------------------
-// CHAT CHANGE DETECTION
+// CHAT CHANGE & LIFECYCLE OBSERVERS
 // ---------------------------------------------------------------------------
-function setupChatObserver() {
-  log('Setting up chat observer');
-  if (chatObserver) chatObserver.disconnect();
-  chatObserver = new MutationObserver(() => {
-    const titleEl = document.querySelector(SEL.chatTitle);
-    if (!titleEl) return;
-    // textContent, not innerText: this observer fires on every DOM change
-    // and innerText forces a synchronous layout each time.
-    const newName = titleEl.textContent?.trim();
-    if (newName && newName !== currentChatName) {
-      currentChatName = newName;
-      log('Chat switched to:', currentChatName);
-      applyPerChatBackground(currentChatName);
-      reapplyBubbleColours();
+const TYPING_STATUS_RE = /^(?:typing|.+?\s+is typing|.+?:\s*typing|recording audio|.+?\s+is recording audio|.+?:\s*recording audio)\.{0,3}$/i;
+
+function syncTypingIndicators() {
+  const animActive = globalSettings.enabled && globalSettings.chatAnimations !== false && !globalSettings.performanceMode;
+  if (!animActive) {
+    document.querySelectorAll('[data-wa-typing="1"]').forEach((el) => {
+      delete el.dataset.waTyping;
+    });
+    return;
+  }
+
+  const matched = new Set();
+  const scopes = [document.querySelector(SEL.header), document.querySelector(SEL.leftPanel)].filter(Boolean);
+  for (const scope of scopes) {
+    scope.querySelectorAll('span, div').forEach((el) => {
+      if (el.closest('[data-testid="conversation-info-header-chat-title"], [data-testid="cell-frame-title"], .chat-name, h1')) return;
+      const hasTextChildEl = Array.from(el.children).some(
+        (c) => c.tagName.toLowerCase() !== 'svg' && (c.textContent?.trim()?.length || 0) > 0
+      );
+      if (hasTextChildEl) return;
+      const txt = el.textContent?.trim() || '';
+      if (txt && txt.length <= 64 && TYPING_STATUS_RE.test(txt)) {
+        matched.add(el);
+      }
+    });
+  }
+
+  document.querySelectorAll('[data-wa-typing="1"]').forEach((el) => {
+    if (!matched.has(el)) delete el.dataset.waTyping;
+  });
+  for (const el of matched) {
+    if (el.dataset.waTyping !== '1') el.dataset.waTyping = '1';
+  }
+}
+
+function triggerSendPulse() {
+  if (!globalSettings.enabled || globalSettings.chatAnimations === false || globalSettings.performanceMode) return;
+  const target = (composeBoxEl && composeBoxEl.isConnected ? composeBoxEl : null)
+    || document.querySelector(SEL.composeBox)
+    || document.querySelector(SEL.composeFooter);
+  if (!target) return;
+  target.classList.remove('wa-compose-send-pulse');
+  void target.offsetWidth;
+  target.classList.add('wa-compose-send-pulse');
+  clearTimeout(target._waSendPulseTimer);
+  target._waSendPulseTimer = setTimeout(() => {
+    target.classList.remove('wa-compose-send-pulse');
+  }, 420);
+  puffWeatherFromComposeBox();
+}
+
+function setupSendPulseListeners() {
+  if (document.documentElement.dataset.waSendPulseAttached === '1') return;
+  document.documentElement.dataset.waSendPulseAttached = '1';
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    const footer = e.target?.closest?.('#main footer, [data-wa-theme-footer="1"]');
+    if (!footer) return;
+    const textbox = e.target?.closest?.('[data-testid="conversation-compose-box-input"], [contenteditable="true"], [role="textbox"]');
+    if (textbox) triggerSendPulse();
+  }, { capture: true, passive: true });
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target?.closest?.('button[data-testid="compose-btn-send"], [data-icon="send"], [data-icon="wds-ic-send-filled"], button[aria-label*="Send" i], [role="button"][aria-label*="Send" i]');
+    if (!btn) return;
+    if (btn.closest('#main footer, [data-wa-theme-footer="1"]')) {
+      triggerSendPulse();
+    }
+  }, { capture: true, passive: true });
+}
+
+function attachSideStatusObserver(sideEl) {
+  if (sideStatusObserver) {
+    sideStatusObserver.disconnect();
+    sideStatusObserver = null;
+  }
+  if (sideTypingTimer) {
+    clearTimeout(sideTypingTimer);
+    sideTypingTimer = null;
+  }
+  const target = sideEl?.querySelector(SEL.leftPanel) || sideEl;
+  if (!target) return;
+  sideStatusObserver = new MutationObserver(() => {
+    const now = performance.now();
+    if (now - lastTypingScanMs >= 120) {
+      lastTypingScanMs = now;
+      typingSyncQueued = true;
+      scheduleRenderFlush();
+    } else if (!sideTypingTimer) {
+      sideTypingTimer = setTimeout(() => {
+        sideTypingTimer = null;
+        lastTypingScanMs = performance.now();
+        typingSyncQueued = true;
+        scheduleRenderFlush();
+      }, 120);
     }
   });
-  const root = document.querySelector(SEL.main) || document.querySelector('#app') || document.body;
-  chatObserver.observe(root, { childList: true, subtree: true });
+  sideStatusObserver.observe(target, { childList: true, subtree: true, characterData: true });
+}
+
+function triggerChatEnterAnimation() {
+  if (globalSettings.chatAnimations === false || globalSettings.performanceMode) return;
+  const panel = document.querySelector(SEL.chatPanel);
+  if (!panel) return;
+  panel.classList.remove('wa-chat-entering');
+  void panel.offsetWidth;
+  panel.classList.add('wa-chat-entering');
+}
+
+function checkChatSwitch() {
+  const newName = detectCurrentChatName();
+  if (newName && newName !== currentChatName) {
+    currentChatName = newName;
+    lastChatSwitchAt = Date.now();
+    log('Chat switched to:', currentChatName);
+    tagAllStructuralRegions({ force: true });
+    applyPerChatBackground(currentChatName);
+    triggerChatEnterAnimation();
+    weatherDrips = [];
+    weatherSplashes = [];
+    weatherRipples = [];
+    surfaceScanDirty = true;
+    typingSyncQueued = true;
+    pendingAllBubbles = true;
+  } else if (!newName && currentChatName && !document.querySelector(SEL.main)) {
+    currentChatName = null;
+    removeBackgroundOverlay({ destroyVideos: false });
+  }
+}
+
+function attachBubbleObserverToMain(mainEl) {
+  if (bubbleObserver) {
+    bubbleObserver.disconnect();
+    bubbleObserver = null;
+  }
+  if (headerTitleObserver) {
+    headerTitleObserver.disconnect();
+    headerTitleObserver = null;
+  }
+  observedMainEl = mainEl;
+  if (!mainEl) return;
+
+  const mainHeader = mainEl.querySelector('header');
+  if (mainHeader) {
+    headerTitleObserver = new MutationObserver(() => {
+      pendingChatCheck = true;
+      typingSyncQueued = true;
+      scheduleRenderFlush();
+    });
+    headerTitleObserver.observe(mainHeader, { childList: true, subtree: true, characterData: true });
+  }
+
+  const bubbleSelector = SEL.bubbleSelectors.join(',');
+  bubbleObserver = new MutationObserver((mutations) => {
+    let sawPossibleChatSwap = false;
+    for (const mut of mutations) {
+      if (mut.type === 'childList') {
+        if (mainHeader && mainHeader.contains(mut.target)) {
+          sawPossibleChatSwap = true;
+        }
+        for (const node of mut.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          if (node.id === 'wa-theme-bg-overlay' || node.id === 'wa-theme-weather-canvas' || node.closest?.('#wa-theme-bg-overlay')) continue;
+          const direct = canonicalBubbleEl(node);
+          if (direct) {
+            pendingBubbles.add(direct);
+          } else {
+            sawPossibleChatSwap = true;
+            node.querySelectorAll?.(bubbleSelector).forEach((b) => {
+              const c = canonicalBubbleEl(b);
+              if (c) pendingBubbles.add(c);
+            });
+          }
+        }
+      } else if (mut.type === 'attributes' && mut.attributeName === 'style') {
+        const t = mut.target;
+        if (t.closest?.('#wa-theme-bg-overlay, #wa-theme-modal')) continue;
+        if (t.dataset?.waThemeBg === '1' && t.style.getPropertyValue('background-color') === t.dataset.waExpectedBg) {
+          continue;
+        }
+        const bubble = canonicalBubbleEl(t);
+        if (bubble) pendingBubbles.add(bubble);
+      }
+    }
+
+    if (sawPossibleChatSwap) pendingChatCheck = true;
+    if (pendingBubbles.size > 0 || pendingChatCheck) {
+      scheduleRenderFlush();
+    }
+  });
+
+  bubbleObserver.observe(mainEl, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style'],
+  });
+}
+
+function setupRootLifecycleObserver() {
+  if (rootObserver) rootObserver.disconnect();
+
+  const handleRootCheck = () => {
+    const mainEl = document.querySelector(SEL.main);
+    const sideEl = document.querySelector(SEL.sidebarFull);
+
+    if (mainEl !== observedMainEl) {
+      attachBubbleObserverToMain(mainEl);
+      pendingChatCheck = true;
+      if (mainEl) {
+        tagAllStructuralRegions({ force: true });
+        queueAllVisibleBubbles();
+        applyGlobalCSS();
+        applyPerChatBackground(detectCurrentChatName() || currentChatName);
+        syncAtmosphere();
+      } else {
+        removeBackgroundOverlay({ destroyVideos: false });
+        stopWeatherEngine(true);
+      }
+    }
+
+    if (sideEl !== observedSideEl) {
+      observedSideEl = sideEl;
+      if (sideEl) {
+        tagAllStructuralRegions({ force: true });
+        applyGlobalCSS();
+        applySidebarBackground();
+        attachSideStatusObserver(sideEl);
+        typingSyncQueued = true;
+        scheduleRenderFlush();
+      } else {
+        attachSideStatusObserver(null);
+      }
+    }
+  };
+
+  handleRootCheck();
+
+  const rootTarget = document.querySelector(SEL.app) || document.body || document.documentElement;
+  rootObserver = new MutationObserver((mutations) => {
+    // Fast skip: if both #main & #side stay connected and no mutation added an element outside them,
+    // avoid querying the entire document on every message/tooltip/emoji tick.
+    if (observedMainEl?.isConnected && observedSideEl?.isConnected) {
+      let relevant = false;
+      for (const m of mutations) {
+        if (m.removedNodes.length > 0 && (m.target === rootTarget || m.target === document.body || m.target === document.documentElement)) {
+          relevant = true;
+          break;
+        }
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== Node.ELEMENT_NODE) continue;
+          if (n.id === 'main' || n.id === 'side' || (!observedMainEl.contains(n) && !observedSideEl.contains(n))) {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) break;
+      }
+      if (!relevant) {
+        observerChecksSkipped += 1;
+        return;
+      }
+    }
+    const mainEl = document.querySelector(SEL.main);
+    const sideEl = document.querySelector(SEL.sidebarFull);
+    if (mainEl !== observedMainEl || sideEl !== observedSideEl) {
+      handleRootCheck();
+    }
+  });
+
+  rootObserver.observe(rootTarget, { childList: true, subtree: true });
 }
 
 // ---------------------------------------------------------------------------
 // THREE-DOT MENU INJECTION
 // ---------------------------------------------------------------------------
 function setupMenuObserver() {
-  log('Setting up menu observer');
   if (menuObserver) menuObserver.disconnect();
   menuObserver = new MutationObserver((mutations) => {
     for (const mut of mutations) {
       for (const node of mut.addedNodes) {
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         const menu = node.matches?.(SEL.dropdownMenu) ? node : node.querySelector?.(SEL.dropdownMenu);
-        if (menu) setTimeout(() => tryInjectMenuOption(menu), 80);
+        if (menu) {
+          requestAnimationFrame(() => {
+            if (!tryInjectMenuOption(menu)) {
+              setTimeout(() => tryInjectMenuOption(menu), 60);
+            }
+          });
+        }
       }
     }
   });
-  menuObserver.observe(document.body, { childList: true, subtree: true });
+  menuObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
 }
 
 function tryInjectMenuOption(menuEl) {
-  if (!document.querySelector(SEL.header) || !document.querySelector(SEL.chatTitle)) return;
-  if (menuEl.querySelector('#wa-theme-menu-item')) return;
+  if (!menuEl.isConnected) return false;
+  if (!document.querySelector(SEL.header) || !detectCurrentChatName()) return false;
+  if (menuEl.querySelector('#wa-theme-menu-item')) return true;
 
   const itemContainer = menuEl.querySelector('div') || menuEl;
   const existingItem = itemContainer.querySelector('[role="menuitem"]') || itemContainer.querySelector('button');
-  if (!existingItem) return;
+  if (!existingItem) return false;
 
   const btn = document.createElement('button');
   btn.id = 'wa-theme-menu-item';
-  btn.role = 'menuitem';
+  btn.setAttribute('role', 'menuitem');
   btn.className = existingItem.className;
   btn.setAttribute('aria-label', 'Chat Wallpaper');
   btn.style.cssText = 'display:flex;align-items:center;gap:14px;width:100%;cursor:pointer;background:none;border:none;color:inherit;';
   btn.innerHTML = `
-    <span style="display:flex;align-items:center;opacity:.65;flex-shrink:0;">
+    <span style="display:flex;align-items:center;opacity:.7;flex-shrink:0;">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
         <path d="M21 3H3C1.9 3 1 3.9 1 5v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0
                  16H3V5h18v14zm-5-7l-3 3.86L9 10l-4 5h14l-4-5z"/>
       </svg>
     </span>
-    <span>Chat Wallpaper</span>
+    <span>Chat Wallpaper &amp; Theme</span>
   `;
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    setTimeout(() => openChatSettingsModal(currentChatName), 60);
+    const targetChat = detectCurrentChatName() || currentChatName;
+    setTimeout(() => openChatSettingsModal(targetChat), 50);
   });
 
   itemContainer.insertBefore(btn, itemContainer.firstChild);
-  log('Menu item injected');
+  return true;
 }
 
 // ---------------------------------------------------------------------------
 // PER-CHAT SETTINGS MODAL
 // ---------------------------------------------------------------------------
-function openChatSettingsModal(chatName) {
-  log('Opening chat settings for:', chatName);
+async function openChatSettingsModal(chatName) {
   document.getElementById('wa-theme-modal')?.remove();
+  urlManager.revokeSlot('modal');
+
   if (!chatName) {
-    showToast('No chat open.', 'error');
+    showToast('Open a chat first.', 'error');
     return;
   }
 
   const existing = chatSettings[chatName] || {};
-  let pendingWpData = null;
-  let pendingWpType = null;
+  let pendingWp = null;
 
   const modal = document.createElement('div');
   modal.id = 'wa-theme-modal';
   modal.style.cssText = `
-    position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:100000;
-    display:flex;align-items:center;justify-content:center;
+    position:fixed;inset:0;background:rgba(0,0,0,0.72);backdrop-filter:blur(4px);
+    z-index:100000;display:flex;align-items:center;justify-content:center;
     font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-    overflow-y:auto;padding:20px 0;
+    overflow-y:auto;padding:20px 12px;
   `;
 
-  const hasExistingWp = existing.wallpaperType && existing.wallpaperData;
+  const hasExistingWp = Boolean(existing.wallpaperType && (existing.wallpaperMediaId || existing.wallpaperData));
+  const outOverride = Boolean(existing.overrideOutBubble);
+  const inOverride = Boolean(existing.overrideInBubble);
+  const outColorVal = existing.outBubbleColor || globalSettings.outBubbleColor || '#144d37';
+  const outOpacityVal = existing.outBubbleOpacity ?? globalSettings.outBubbleOpacity ?? 100;
+  const outBlurVal = existing.blurOutBubble ?? globalSettings.blurOutBubble ?? false;
+  const inColorVal = existing.inBubbleColor || globalSettings.inBubbleColor || '#242626';
+  const inOpacityVal = existing.inBubbleOpacity ?? globalSettings.inBubbleOpacity ?? 100;
+  const inBlurVal = existing.blurInBubble ?? globalSettings.blurInBubble ?? false;
+  const tintColorVal = existing.wallpaperTintColor || globalSettings.chatBgTintColor || '#0b141a';
+  const tintOpacityVal = existing.wallpaperTintOpacity ?? 0;
 
   modal.innerHTML = `
     <style>
-      @keyframes waTIn{from{opacity:0;transform:scale(.95)}to{opacity:1;transform:scale(1)}}
-      #wa-tm-inner button:hover{opacity:.85;}
-      .wa-tm-section{margin-bottom:18px;}
-      .wa-tm-stitle{font-size:11px;font-weight:600;color:#00a884;text-transform:uppercase;
-                    letter-spacing:.5px;margin-bottom:10px;}
-      .wa-tm-row{display:flex;align-items:center;justify-content:space-between;
-                 gap:8px;margin-bottom:9px;}
-      .wa-tm-row label{color:#d1d7db;font-size:13px;flex:1;}
-      .wa-tm-range{width:100px;accent-color:#00a884;}
-      .wa-tm-rlabel{font-size:11px;color:#8696a0;min-width:34px;text-align:right;}
-      .wa-tm-toggle{position:relative;display:inline-block;width:38px;height:21px;flex-shrink:0;}
+      @keyframes waTIn{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+      #wa-tm-inner{background:rgba(13,20,28,0.94);backdrop-filter:blur(22px) saturate(1.3);border-radius:16px;padding:18px 20px 18px;width:468px;max-width:94vw;color:#e9edef;border:1px solid rgba(255,255,255,0.12);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 28px 80px rgba(0,0,0,.68);animation:waTIn .18s cubic-bezier(.22,1,.36,1);}
+      #wa-tm-inner button:hover{filter:brightness(1.09);}
+      .wa-tm-section{margin-bottom:13px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:11px;padding:10px 12px;}
+      .wa-tm-stitle{font-size:10.5px;font-weight:700;color:#00d9ab;text-transform:uppercase;letter-spacing:.55px;margin-bottom:7px;}
+      .wa-tm-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;}
+      .wa-tm-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;}
+      .wa-tm-row:last-child{margin-bottom:0;}
+      .wa-tm-row label:not(.wa-tm-toggle){color:#cbd5e1;font-size:11.5px;flex:1;}
+      .wa-tm-range{flex:1;min-width:0;max-width:110px;accent-color:#00d9ab;cursor:pointer;}
+      .wa-tm-rlabel{font-size:10.5px;color:#94a3b8;min-width:30px;text-align:right;flex-shrink:0;}
+      .wa-tm-hex{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;color:#8fa3b0;flex:1;}
+      .wa-tm-swatch{display:flex;align-items:center;gap:6px;margin-bottom:6px;}
+      .wa-tm-color{width:28px;height:22px;border-radius:5px;border:1px solid rgba(255,255,255,0.18);background:#1b2833;padding:1px;cursor:pointer;}
+      .wa-tm-toggle{position:relative;display:inline-block;width:34px;height:18px;flex:0 0 34px;}
       .wa-tm-toggle input{opacity:0;width:0;height:0;}
-      .wa-tm-slider{position:absolute;cursor:pointer;inset:0;background:#374d58;border-radius:21px;transition:background .25s;}
-      .wa-tm-slider::before{content:'';position:absolute;height:15px;width:15px;left:3px;bottom:3px;
-                             background:#ccc;border-radius:50%;transition:transform .25s,background .25s;}
+      .wa-tm-slider{position:absolute;cursor:pointer;inset:0;background:#2f404d;border-radius:21px;transition:background .2s;}
+      .wa-tm-slider::before{content:'';position:absolute;height:12px;width:12px;left:3px;bottom:3px;background:#cbd5e1;border-radius:50%;transition:transform .2s,background .2s;}
       .wa-tm-toggle input:checked+.wa-tm-slider{background:#00a884;}
-      .wa-tm-toggle input:checked+.wa-tm-slider::before{transform:translateX(17px);background:white;}
-      .wa-tm-bubble-group{background:#172027;border-radius:8px;padding:8px 10px 4px;margin-bottom:10px;}
-      .wa-tm-bglabel{font-size:11px;font-weight:600;color:#8696a0;text-transform:uppercase;
-                     letter-spacing:.4px;margin-bottom:8px;}
+      .wa-tm-toggle input:checked+.wa-tm-slider::before{transform:translateX(16px);background:white;}
+      .wa-tm-bubble-group{background:rgba(255,255,255,0.03);border-radius:9px;padding:8px 9px;border:1px solid rgba(255,255,255,0.06);min-width:0;}
+      .wa-tm-bghead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:4px;}
+      .wa-tm-bglabel{font-size:10.5px;font-weight:700;color:#cbd5e1;letter-spacing:.3px;}
+      .wa-tm-fields.is-disabled{opacity:.38;pointer-events:none;}
     </style>
 
-    <div id="wa-tm-inner" style="
-      background:#1f2c33;border-radius:14px;padding:24px 26px 22px;
-      width:460px;max-width:94vw;color:#e9edef;
-      box-shadow:0 24px 72px rgba(0,0,0,.6);animation:waTIn .18s ease;
-    ">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18px;">
-        <div>
-          <div style="font-size:17px;font-weight:600;margin-bottom:3px;">Chat Settings</div>
-          <div style="font-size:12px;color:#8696a0;max-width:280px;
-                      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHTML(chatName)}</div>
+    <div id="wa-tm-inner">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:13px;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <div style="width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,rgba(0,217,171,.22),rgba(56,189,248,.2));border:1px solid rgba(56,189,248,.32);display:flex;align-items:center;justify-content:center;font-size:15px;">✨</div>
+          <div style="min-width:0;">
+            <div style="font-size:15px;font-weight:650;letter-spacing:-0.1px;">Chat Theme</div>
+            <div style="font-size:11.5px;color:#00d9ab;max-width:330px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHTML(chatName)}</div>
+          </div>
         </div>
-        <button id="wa-modal-close" style="background:none;border:none;color:#8696a0;
-                font-size:20px;cursor:pointer;padding:0 0 0 12px;">✕</button>
+        <button id="wa-modal-close" aria-label="Close" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#94a3b8;font-size:14px;cursor:pointer;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">✕</button>
       </div>
 
       <div class="wa-tm-section">
-        <div class="wa-tm-stitle">🖼️ Wallpaper</div>
+        <div class="wa-tm-stitle">Wallpaper &amp; Tint</div>
         <div id="wa-modal-preview" style="
-          width:100%;height:130px;border-radius:10px;background:#2a3942;
-          margin-bottom:12px;overflow:hidden;position:relative;
-          display:flex;align-items:center;justify-content:center;color:#8696a0;font-size:13px;
-        ">${hasExistingWp ? '' : 'No wallpaper set'}</div>
-        <div style="display:flex;gap:9px;margin-bottom:10px;">
-          <button id="wa-btn-img" style="flex:1;padding:9px;border-radius:8px;border:1px solid #374d58;
-            background:#2a3942;color:#e9edef;cursor:pointer;font-size:12px;">📷 Image</button>
-          <button id="wa-btn-vid" style="flex:1;padding:9px;border-radius:8px;border:1px solid #374d58;
-            background:#2a3942;color:#e9edef;cursor:pointer;font-size:12px;">🎬 Video</button>
-          ${hasExistingWp ? `
-          <button id="wa-btn-wp-remove" style="padding:9px 13px;border-radius:8px;
-            border:1px solid #374d58;background:transparent;color:#8696a0;cursor:pointer;font-size:12px;">✕</button>` : ''}
+          width:100%;height:108px;border-radius:9px;background:#090e14;border:1px solid rgba(255,255,255,0.08);
+          margin-bottom:8px;overflow:hidden;position:relative;
+          display:flex;align-items:center;justify-content:center;color:#64748b;font-size:12px;
+        ">${hasExistingWp ? 'Loading preview…' : 'Inheriting global wallpaper'}</div>
+        <div style="display:flex;gap:6px;margin-bottom:8px;">
+          <button id="wa-btn-img" style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);
+            background:#17232f;color:#e9edef;cursor:pointer;font-size:11.5px;font-weight:500;">📷 Image</button>
+          <button id="wa-btn-vid" style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);
+            background:#17232f;color:#e9edef;cursor:pointer;font-size:11.5px;font-weight:500;">🎬 Video</button>
+          <button id="wa-btn-wp-remove" style="padding:6px 10px;border-radius:7px;display:${hasExistingWp ? 'inline-block' : 'none'};
+            border:1px solid rgba(251,113,133,0.4);background:rgba(251,113,133,0.1);color:#fb7185;cursor:pointer;font-size:11.5px;" title="Remove chat wallpaper">✕</button>
         </div>
         <input type="file" id="wa-file-img" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
         <input type="file" id="wa-file-vid" accept="video/mp4,video/webm" style="display:none">
-        <label style="display:flex;align-items:center;gap:9px;cursor:pointer;font-size:12px;
-                       color:#d1d7db;margin-bottom:4px;">
-          <input type="checkbox" id="wa-opt-blur" ${existing.wallpaperBlur ? 'checked' : ''} style="accent-color:#00a884;">
-          Blur this wallpaper
-        </label>
+
+        <div class="wa-tm-row">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="wa-opt-blur" ${existing.wallpaperBlur ? 'checked' : ''} style="accent-color:#00d9ab;">
+            Blur wallpaper
+          </label>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="color" id="wa-opt-tint-color" class="wa-tm-color" value="${tintColorVal}">
+            <input type="range" id="wa-opt-tint-opacity" min="0" max="85" value="${tintOpacityVal}" class="wa-tm-range">
+            <span class="wa-tm-rlabel" id="wa-opt-tint-opacity-val">${tintOpacityVal}%</span>
+          </div>
+        </div>
       </div>
 
       <div class="wa-tm-section">
-        <div class="wa-tm-stitle">💬 Bubble Overrides</div>
+        <div class="wa-tm-stitle">Bubble Overrides</div>
+        <div class="wa-tm-grid">
+          <div class="wa-tm-bubble-group">
+            <div class="wa-tm-bghead">
+              <span class="wa-tm-bglabel">↑ Sent</span>
+              <label class="wa-tm-toggle" title="Override global sent style">
+                <input type="checkbox" id="wa-opt-out-override" ${outOverride ? 'checked' : ''}>
+                <span class="wa-tm-slider"></span>
+              </label>
+            </div>
+            <div id="wa-out-fields" class="wa-tm-fields ${outOverride ? '' : 'is-disabled'}">
+              <div class="wa-tm-swatch">
+                <input type="color" id="wa-opt-out-color" class="wa-tm-color" value="${outColorVal}">
+                <span class="wa-tm-hex" id="wa-opt-out-hex">${outColorVal}</span>
+              </div>
+              <div class="wa-tm-row">
+                <input type="range" id="wa-opt-out-opacity" min="0" max="100" value="${outOpacityVal}" class="wa-tm-range">
+                <span class="wa-tm-rlabel" id="wa-opt-out-opacity-val">${outOpacityVal}%</span>
+              </div>
+              <div class="wa-tm-row">
+                <label>Blur glass</label>
+                <label class="wa-tm-toggle">
+                  <input type="checkbox" id="wa-opt-out-blur" ${outBlurVal ? 'checked' : ''}>
+                  <span class="wa-tm-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
 
-        <div class="wa-tm-bubble-group">
-          <div class="wa-tm-bglabel">↑ Your messages</div>
-          <div class="wa-tm-row">
-            <label>Color</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input type="color" id="wa-opt-out-color" value="${existing.outBubbleColor || '#144d37'}">
-              <button id="wa-opt-out-reset" style="background:#374d58;border:none;color:#8696a0;padding:4px 8px;border-radius:6px;cursor:pointer;">Reset</button>
+          <div class="wa-tm-bubble-group">
+            <div class="wa-tm-bghead">
+              <span class="wa-tm-bglabel">↓ Received</span>
+              <label class="wa-tm-toggle" title="Override global received style">
+                <input type="checkbox" id="wa-opt-in-override" ${inOverride ? 'checked' : ''}>
+                <span class="wa-tm-slider"></span>
+              </label>
             </div>
-          </div>
-          <div class="wa-tm-row">
-            <label>Opacity</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input type="range" id="wa-opt-out-opacity" min="0" max="100" value="${existing.outBubbleOpacity ?? 100}" class="wa-tm-range">
-              <span class="wa-tm-rlabel" id="wa-opt-out-opacity-val">${existing.outBubbleOpacity ?? 100}%</span>
+            <div id="wa-in-fields" class="wa-tm-fields ${inOverride ? '' : 'is-disabled'}">
+              <div class="wa-tm-swatch">
+                <input type="color" id="wa-opt-in-color" class="wa-tm-color" value="${inColorVal}">
+                <span class="wa-tm-hex" id="wa-opt-in-hex">${inColorVal}</span>
+              </div>
+              <div class="wa-tm-row">
+                <input type="range" id="wa-opt-in-opacity" min="0" max="100" value="${inOpacityVal}" class="wa-tm-range">
+                <span class="wa-tm-rlabel" id="wa-opt-in-opacity-val">${inOpacityVal}%</span>
+              </div>
+              <div class="wa-tm-row">
+                <label>Blur glass</label>
+                <label class="wa-tm-toggle">
+                  <input type="checkbox" id="wa-opt-in-blur" ${inBlurVal ? 'checked' : ''}>
+                  <span class="wa-tm-slider"></span>
+                </label>
+              </div>
             </div>
-          </div>
-          <div class="wa-tm-row">
-            <label>Blur</label>
-            <label class="wa-tm-toggle">
-              <input type="checkbox" id="wa-opt-out-blur" ${existing.blurOutBubble ? 'checked' : ''}>
-              <span class="wa-tm-slider"></span>
-            </label>
-          </div>
-        </div>
-
-        <div class="wa-tm-bubble-group">
-          <div class="wa-tm-bglabel">↓ Their messages</div>
-          <div class="wa-tm-row">
-            <label>Color</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input type="color" id="wa-opt-in-color" value="${existing.inBubbleColor || '#242626'}">
-              <button id="wa-opt-in-reset" style="background:#374d58;border:none;color:#8696a0;padding:4px 8px;border-radius:6px;cursor:pointer;">Reset</button>
-            </div>
-          </div>
-          <div class="wa-tm-row">
-            <label>Opacity</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input type="range" id="wa-opt-in-opacity" min="0" max="100" value="${existing.inBubbleOpacity ?? 100}" class="wa-tm-range">
-              <span class="wa-tm-rlabel" id="wa-opt-in-opacity-val">${existing.inBubbleOpacity ?? 100}%</span>
-            </div>
-          </div>
-          <div class="wa-tm-row">
-            <label>Blur</label>
-            <label class="wa-tm-toggle">
-              <input type="checkbox" id="wa-opt-in-blur" ${existing.blurInBubble ? 'checked' : ''}>
-              <span class="wa-tm-slider"></span>
-            </label>
           </div>
         </div>
       </div>
 
-      <div style="display:flex;gap:8px;">
-        <button id="wa-save-chat" style="flex:1;padding:12px;border-radius:8px;background:#00a884;border:none;color:white;cursor:pointer;font-size:14px;font-weight:600;">Save</button>
-        <button id="wa-delete-chat" style="padding:12px 16px;border-radius:8px;border:1px solid #ea0038;background:transparent;color:#ea0038;cursor:pointer;font-size:14px;font-weight:600;">Delete All</button>
+      <div style="display:flex;gap:7px;">
+        <button id="wa-save-chat" style="flex:1;padding:9px 12px;border-radius:9px;background:#00a884;border:none;color:white;cursor:pointer;font-size:12.5px;font-weight:600;">Save Chat Theme</button>
+        <button id="wa-delete-chat" style="padding:9px 13px;border-radius:9px;border:1px solid rgba(251,113,133,0.45);background:rgba(251,113,133,0.08);color:#fb7185;cursor:pointer;font-size:12px;font-weight:600;">Reset</button>
       </div>
     </div>
   `;
 
   document.body.appendChild(modal);
 
-  if (hasExistingWp) {
-    renderPreview('wa-modal-preview', existing.wallpaperType, existing.wallpaperData);
+  function closeModal() {
+    document.removeEventListener('keydown', onKeyDown);
+    const prevVid = modal.querySelector('#wa-modal-preview video');
+    if (prevVid) disposeVideoElement(prevVid);
+    urlManager.revokeSlot('modal');
+    modal.remove();
   }
 
-  document.getElementById('wa-modal-close').addEventListener('click', () => modal.remove());
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.remove(); });
+  function onKeyDown(e) {
+    if (e.key === 'Escape') closeModal();
+  }
+  document.addEventListener('keydown', onKeyDown);
+
+  document.getElementById('wa-modal-close').addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+  const renderModalPreview = (type, srcUrl) => {
+    const el = document.getElementById('wa-modal-preview');
+    if (!el) return;
+    const oldV = el.querySelector('video');
+    if (oldV) disposeVideoElement(oldV);
+    el.innerHTML = '';
+    if (!type || !srcUrl) {
+      el.textContent = 'Inheriting global wallpaper';
+      return;
+    }
+    if (type === 'video') {
+      const v = document.createElement('video');
+      v.src = srcUrl;
+      v.autoplay = true;
+      v.loop = true;
+      v.muted = true;
+      v.playsInline = true;
+      v.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+      el.appendChild(v);
+    } else {
+      const img = document.createElement('img');
+      img.src = srcUrl;
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+      el.appendChild(img);
+    }
+  };
+
+  if (hasExistingWp) {
+    urlManager.resolveUrl('modal', {
+      mediaId: existing.wallpaperMediaId,
+      data: existing.wallpaperData,
+      type: existing.wallpaperType,
+    }).then((url) => {
+      if (modal.isConnected && url) renderModalPreview(existing.wallpaperType, url);
+    });
+  }
 
   const fileImg = document.getElementById('wa-file-img');
   const fileVid = document.getElementById('wa-file-vid');
+  const removeBtn = document.getElementById('wa-btn-wp-remove');
+
   document.getElementById('wa-btn-img').addEventListener('click', () => fileImg.click());
   document.getElementById('wa-btn-vid').addEventListener('click', () => fileVid.click());
 
-  fileImg.addEventListener('change', (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    readFileAsDataURL(f).then((data) => {
-      pendingWpType = 'image';
-      pendingWpData = data;
-      renderPreview('wa-modal-preview', 'image', data);
-    });
-  });
-
-  fileVid.addEventListener('change', (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    readFileAsDataURL(f).then((data) => {
-      pendingWpType = 'video';
-      pendingWpData = data;
-      renderPreview('wa-modal-preview', 'video', data);
-    });
-  });
-
-  const removeBtn = document.getElementById('wa-btn-wp-remove');
-  if (removeBtn) {
-    removeBtn.addEventListener('click', () => {
-      pendingWpType = 'removed';
-      pendingWpData = null;
-      const preview = document.getElementById('wa-modal-preview');
-      preview.innerHTML = '<span>No wallpaper set</span>';
-    });
+  async function handleModalUpload(file, kind) {
+    if (!file) return;
+    const previewEl = document.getElementById('wa-modal-preview');
+    if (previewEl) previewEl.textContent = kind === 'image' ? 'Optimizing image…' : 'Loading video…';
+    try {
+      const processed = await processWallpaperFile(file, kind);
+      pendingWp = processed;
+      const previewUrl = await urlManager.resolveUrl('modal', { data: processed.dataUrl, type: kind });
+      if (modal.isConnected && previewUrl) {
+        renderModalPreview(kind, previewUrl);
+        removeBtn.style.display = 'inline-block';
+      }
+    } catch (e) {
+      error('Modal file processing failed:', e);
+      showToast('Failed to load media file.', 'error');
+      renderModalPreview(null, null);
+    }
   }
 
-  const outOpacity = document.getElementById('wa-opt-out-opacity');
-  const outOpacityVal = document.getElementById('wa-opt-out-opacity-val');
-  outOpacity.addEventListener('input', () => outOpacityVal.textContent = `${outOpacity.value}%`);
+  fileImg.addEventListener('change', (e) => handleModalUpload(e.target.files[0], 'image'));
+  fileVid.addEventListener('change', (e) => handleModalUpload(e.target.files[0], 'video'));
 
-  const inOpacity = document.getElementById('wa-opt-in-opacity');
-  const inOpacityVal = document.getElementById('wa-opt-in-opacity-val');
-  inOpacity.addEventListener('input', () => inOpacityVal.textContent = `${inOpacity.value}%`);
-
-  document.getElementById('wa-opt-out-reset').addEventListener('click', () => {
-    document.getElementById('wa-opt-out-color').value = '#144d37';
-    document.getElementById('wa-opt-out-opacity').value = 100;
-    document.getElementById('wa-opt-out-opacity-val').textContent = '100%';
-    document.getElementById('wa-opt-out-blur').checked = false;
+  removeBtn.addEventListener('click', () => {
+    pendingWp = { type: '__removed__' };
+    urlManager.revokeSlot('modal');
+    renderModalPreview(null, null);
+    removeBtn.style.display = 'none';
   });
 
-  document.getElementById('wa-opt-in-reset').addEventListener('click', () => {
-    document.getElementById('wa-opt-in-color').value = '#242626';
-    document.getElementById('wa-opt-in-opacity').value = 100;
-    document.getElementById('wa-opt-in-opacity-val').textContent = '100%';
-    document.getElementById('wa-opt-in-blur').checked = false;
+  const tintOpacityInput = document.getElementById('wa-opt-tint-opacity');
+  const tintOpacityLabel = document.getElementById('wa-opt-tint-opacity-val');
+  tintOpacityInput.addEventListener('input', () => {
+    tintOpacityLabel.textContent = `${tintOpacityInput.value}%`;
+  });
+
+  const outOpacityInput = document.getElementById('wa-opt-out-opacity');
+  const outOpacityLabel = document.getElementById('wa-opt-out-opacity-val');
+  outOpacityInput.addEventListener('input', () => {
+    outOpacityLabel.textContent = `${outOpacityInput.value}%`;
+  });
+
+  const inOpacityInput = document.getElementById('wa-opt-in-opacity');
+  const inOpacityLabel = document.getElementById('wa-opt-in-opacity-val');
+  inOpacityInput.addEventListener('input', () => {
+    inOpacityLabel.textContent = `${inOpacityInput.value}%`;
+  });
+
+  const outColorInput = document.getElementById('wa-opt-out-color');
+  const outHexEl = document.getElementById('wa-opt-out-hex');
+  outColorInput?.addEventListener('input', () => { if (outHexEl) outHexEl.textContent = outColorInput.value.toLowerCase(); });
+  const inColorInput = document.getElementById('wa-opt-in-color');
+  const inHexEl = document.getElementById('wa-opt-in-hex');
+  inColorInput?.addEventListener('input', () => { if (inHexEl) inHexEl.textContent = inColorInput.value.toLowerCase(); });
+
+  const outOverrideChk = document.getElementById('wa-opt-out-override');
+  const outFields = document.getElementById('wa-out-fields');
+  outOverrideChk.addEventListener('change', () => {
+    outFields.classList.toggle('is-disabled', !outOverrideChk.checked);
+  });
+
+  const inOverrideChk = document.getElementById('wa-opt-in-override');
+  const inFields = document.getElementById('wa-in-fields');
+  inOverrideChk.addEventListener('change', () => {
+    inFields.classList.toggle('is-disabled', !inOverrideChk.checked);
   });
 
   document.getElementById('wa-save-chat').addEventListener('click', async () => {
-    const blur = document.getElementById('wa-opt-blur').checked;
-    const outColor = document.getElementById('wa-opt-out-color').value;
-    const outOpacityVal = parseInt(document.getElementById('wa-opt-out-opacity').value);
-    const outBlur = document.getElementById('wa-opt-out-blur').checked;
-    const inColor = document.getElementById('wa-opt-in-color').value;
-    const inOpacityVal = parseInt(document.getElementById('wa-opt-in-opacity').value);
-    const inBlur = document.getElementById('wa-opt-in-blur').checked;
+    const saveBtn = document.getElementById('wa-save-chat');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving…';
 
-    let newSettings = { ...existing };
+    try {
+      const next = { ...existing, updatedAt: Date.now() };
+      delete next.wallpaperData;
 
-    if (pendingWpType === 'removed') {
-      newSettings.wallpaperType = null;
-      newSettings.wallpaperData = null;
-      newSettings.wallpaperBlur = false;
-    } else if (pendingWpType && pendingWpData) {
-      newSettings.wallpaperType = pendingWpType;
-      newSettings.wallpaperData = pendingWpData;
-      newSettings.wallpaperBlur = blur;
-    } else if (existing.wallpaperData) {
-      newSettings.wallpaperBlur = blur;
+      const oldMediaId = existing.wallpaperMediaId || null;
+
+      if (pendingWp?.type === '__removed__') {
+        next.wallpaperType = null;
+        next.wallpaperMediaId = null;
+        next.wallpaperThumb = null;
+        next.wallpaperBlur = false;
+      } else if (pendingWp?.dataUrl) {
+        const newMediaId = generateMediaId('chat');
+        await saveMediaPayload(newMediaId, pendingWp);
+        next.wallpaperType = pendingWp.type;
+        next.wallpaperMediaId = newMediaId;
+        next.wallpaperThumb = pendingWp.thumbDataUrl || null;
+        next.wallpaperBlur = document.getElementById('wa-opt-blur').checked;
+      } else if (next.wallpaperMediaId) {
+        next.wallpaperBlur = document.getElementById('wa-opt-blur').checked;
+      }
+
+      next.wallpaperTintColor = document.getElementById('wa-opt-tint-color').value;
+      next.wallpaperTintOpacity = parseInt(document.getElementById('wa-opt-tint-opacity').value, 10) || 0;
+
+      next.overrideOutBubble = outOverrideChk.checked;
+      next.outBubbleColor = document.getElementById('wa-opt-out-color').value;
+      next.outBubbleOpacity = parseInt(outOpacityInput.value, 10);
+      next.blurOutBubble = document.getElementById('wa-opt-out-blur').checked;
+
+      next.overrideInBubble = inOverrideChk.checked;
+      next.inBubbleColor = document.getElementById('wa-opt-in-color').value;
+      next.inBubbleOpacity = parseInt(inOpacityInput.value, 10);
+      next.blurInBubble = document.getElementById('wa-opt-in-blur').checked;
+
+      const hasAnySetting =
+        Boolean(next.wallpaperMediaId) ||
+        next.overrideOutBubble ||
+        next.overrideInBubble ||
+        next.wallpaperTintOpacity > 0;
+
+      if (hasAnySetting) {
+        await persistChatSettings(chatName, next);
+        if (next.wallpaperType === 'video' && next.wallpaperMediaId) {
+          prewarmMediaRef({ mediaId: next.wallpaperMediaId, type: 'video' }, { warmVideoElement: true });
+        }
+      } else {
+        await deleteChatSettings(chatName);
+      }
+
+      if (oldMediaId && oldMediaId !== next.wallpaperMediaId) {
+        const refs = collectReferencedMediaIds(globalSettings, chatSettings);
+        if (!refs.has(oldMediaId)) {
+          disposePooledVideo(oldMediaId);
+          urlManager.invalidateKey(oldMediaId);
+          await deleteMediaKeys([oldMediaId]);
+        }
+      }
+
+      await applyPerChatBackground(chatName);
+      pendingAllBubbles = true;
+      flushRenderQueue();
+      showToast('Chat theme saved!', 'success');
+      closeModal();
+    } catch (e) {
+      error('Failed saving chat theme:', e);
+      showToast('Failed to save chat theme.', 'error');
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save Chat Theme';
     }
-
-    newSettings.outBubbleColor = outColor;
-    newSettings.outBubbleOpacity = outOpacityVal;
-    newSettings.blurOutBubble = outBlur;
-    newSettings.inBubbleColor = inColor;
-    newSettings.inBubbleOpacity = inOpacityVal;
-    newSettings.blurInBubble = inBlur;
-
-    await persistChatSettings(chatName, newSettings);
-    await applyPerChatBackground(chatName);
-    reapplyBubbleColours();
-    showToast('Saved!', 'success');
-    modal.remove();
   });
 
   document.getElementById('wa-delete-chat').addEventListener('click', async () => {
-    if (!confirm('Delete all custom settings for this chat?')) return;
     await deleteChatSettings(chatName);
     await applyPerChatBackground(chatName);
-    reapplyBubbleColours();
-    showToast('Deleted!', 'success');
-    modal.remove();
+    pendingAllBubbles = true;
+    flushRenderQueue();
+    showToast('Chat reset to global theme!', 'success');
+    closeModal();
   });
-}
-
-function renderPreview(id, type, data) {
-  const el = document.getElementById(id);
-  el.innerHTML = '';
-  if (type === 'video') {
-    const v = document.createElement('video');
-    v.src = data; v.autoplay = true; v.loop = true; v.muted = true;
-    v.style.cssText = 'width:100%;height:100%;object-fit:cover;';
-    el.appendChild(v);
-  } else {
-    const img = document.createElement('img');
-    img.src = data;
-    img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
-    el.appendChild(img);
-  }
 }
 
 function showToast(text, type) {
@@ -1218,8 +2848,9 @@ function showToast(text, type) {
   toast.style.cssText = `
     position:fixed;bottom:30px;left:50%;transform:translateX(-50%);
     background:${type === 'success' ? '#00a884' : '#ea0038'};color:white;
-    padding:12px 24px;border-radius:8px;font-weight:600;z-index:100001;
-    animation:waTIn .2s ease;
+    padding:10px 22px;border-radius:8px;font-weight:600;font-size:13px;
+    box-shadow:0 8px 24px rgba(0,0,0,0.35);z-index:100001;
+    animation:waTIn .18s ease;
   `;
   toast.textContent = text;
   document.body.appendChild(toast);
@@ -1227,45 +2858,921 @@ function showToast(text, type) {
 }
 
 // ---------------------------------------------------------------------------
-// INITIALIZE
+// ATMOSPHERE ENGINE v2 (BOKEH SPRITE, PATH2D CACHE, PARALLAX RAIN,
+// SCROLL-ANCHORED TEARDROP DRIPS, RIPPLES & SEND-PULSE SNOW PUFF)
 // ---------------------------------------------------------------------------
-async function init() {
-  log('Initializing...');
-  await loadStorage();
-  applyGlobalCSS();
-  setupChatObserver();
-  setupMenuObserver();
-  setupBubbleObserver();
-  setupChatCardObserver();
-  await applySidebarBackground();
+function shouldWeatherAnimate() {
+  if (!globalSettings.enabled || globalSettings.performanceMode) return false;
+  const fx = globalSettings.weatherEffect || 'off';
+  if (fx !== 'snow' && fx !== 'rain') return false;
+  if (document.hidden) return false;
+  if (globalSettings.pauseVideoWhenUnfocused && !document.hasFocus()) return false;
+  return true;
+}
 
-  const titleEl = await waitForElement(SEL.chatTitle, 10000);
-  if (titleEl) {
-    currentChatName = titleEl.textContent?.trim();
-    if (currentChatName) {
-      log('Initial chat name:', currentChatName);
-      applyPerChatBackground(currentChatName);
+function getWeatherDiagnostic() {
+  return {
+    effect: globalSettings.enabled && !globalSettings.performanceMode ? (globalSettings.weatherEffect || 'off') : 'off',
+    canvasPresent: Boolean(weatherCanvas && weatherCanvas.isConnected),
+    running: Boolean(weatherRaf !== null),
+    particles: weatherParticles.length,
+    activeDrips: weatherDrips.length,
+    ripples: weatherRipples.length,
+    trackedSurfaces: weatherSurfaces.length,
+    cachedPaths: weatherCachedPaths,
+    avgFrameMs: Number(weatherAvgFrameMs.toFixed(2)),
+  };
+}
+
+function getSnowSprite() {
+  if (weatherSnowSprite) return weatherSnowSprite;
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const gctx = c.getContext('2d');
+  if (gctx) {
+    const grad = gctx.createRadialGradient(8, 8, 0.8, 8, 8, 7.6);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.45, 'rgba(232, 244, 255, 0.82)');
+    grad.addColorStop(1, 'rgba(219, 234, 254, 0)');
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 16, 16);
+  }
+  weatherSnowSprite = c;
+  return c;
+}
+
+function getSurfaceMeta(el) {
+  if (!el) return { seed: 1.73, pile: 0.72, wet: 0.55, radius: null, snowPath: null, rimPath: null, snowGrad: null, pathKey: '' };
+  let meta = bubbleWeatherMeta.get(el);
+  if (!meta) {
+    meta = {
+      seed: ((nextBubbleSeed++ * 2.6180339) % 10) + 0.37,
+      pile: 0.64 + ((nextBubbleSeed * 0.19) % 0.24),
+      wet: 0.5,
+      radius: null,
+      snowPath: null,
+      rimPath: null,
+      snowGrad: null,
+      pathKey: '',
+    };
+    bubbleWeatherMeta.set(el, meta);
+  }
+  return meta;
+}
+
+function puffWeatherFromComposeBox() {
+  if (!shouldWeatherAnimate() || globalSettings.weatherBubbleFX === false) return;
+  const composeSurf = weatherSurfaces.find((s) => s.isCompose);
+  if (!composeSurf) return;
+  const fx = globalSettings.weatherEffect;
+  const count = fx === 'snow' ? 11 : 6;
+  for (let i = 0; i < count && weatherSplashes.length < 48; i++) {
+    const x = composeSurf.left + 16 + Math.random() * Math.max(20, composeSurf.width - 32);
+    weatherSplashes.push({
+      fx,
+      x,
+      y: composeSurf.top - 1,
+      vx: -34 + Math.random() * 68,
+      vy: -(32 + Math.random() * 52),
+      r: fx === 'snow' ? 1.2 + Math.random() * 1.1 : 1.0,
+      life: 0.42 + Math.random() * 0.24,
+      maxLife: 0.66,
+    });
+  }
+  if (fx === 'snow' && composeSurf.meta) {
+    composeSurf.meta.pile = Math.max(0.45, composeSurf.meta.pile - 0.08);
+    composeSurf.meta.pathKey = '';
+  }
+}
+
+function rebuildWeatherSurfaces() {
+  surfaceScanDirty = false;
+  lastSurfaceScanMs = performance.now();
+  const mainEl = document.querySelector(SEL.main);
+  if (!mainEl) {
+    weatherSurfaces = [];
+    return;
+  }
+
+  const mainRect = mainEl.getBoundingClientRect();
+  if (mainRect.width <= 0 || mainRect.height <= 0) {
+    weatherSurfaces = [];
+    return;
+  }
+
+  const headerEl = document.querySelector(SEL.header);
+  const panelEl = document.querySelector(SEL.chatPanel);
+  const headerBottom = headerEl ? Math.max(0, headerEl.getBoundingClientRect().bottom - mainRect.top) : 59;
+  const panelRect = panelEl?.getBoundingClientRect();
+  const panelBottom = panelRect ? Math.min(mainRect.height, panelRect.bottom - mainRect.top) : mainRect.height - 62;
+
+  const next = [];
+  const composeEl = (composeBoxEl && composeBoxEl.isConnected ? composeBoxEl : null) || document.querySelector(SEL.composeBox);
+  if (composeEl) {
+    const cr = composeEl.getBoundingClientRect();
+    if (cr.width >= 60 && cr.height >= 24) {
+      const meta = getSurfaceMeta(composeEl);
+      if (meta.radius == null) {
+        const parsed = parseFloat(getComputedStyle(composeEl).borderTopLeftRadius);
+        meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, cr.height * 0.5) : Math.min(24, cr.height * 0.48);
+      }
+      next.push({
+        el: composeEl,
+        isCompose: true,
+        isOut: false,
+        left: cr.left - mainRect.left,
+        top: cr.top - mainRect.top,
+        right: cr.right - mainRect.left,
+        bottom: cr.bottom - mainRect.top,
+        width: cr.width,
+        height: cr.height,
+        radius: meta.radius,
+        headerBottom,
+        panelBottom,
+        meta,
+      });
     }
   }
+
+  if (globalSettings.weatherBubbleFX !== false) {
+    const seen = new Set();
+    mainEl.querySelectorAll('[data-wa-theme-bg="1"]').forEach((bgEl) => {
+      if (seen.has(bgEl) || !bgEl.isConnected) return;
+      seen.add(bgEl);
+      const r = bgEl.getBoundingClientRect();
+      if (r.width < 32 || r.height < 20) return;
+      const top = r.top - mainRect.top;
+      const bottom = r.bottom - mainRect.top;
+      if (bottom < headerBottom + 4 || top > panelBottom - 4) return;
+      const meta = getSurfaceMeta(bgEl);
+      if (meta.radius == null) {
+        const parsed = parseFloat(getComputedStyle(bgEl).borderTopLeftRadius);
+        meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, r.height * 0.48) : (globalSettings.zenUiMode ? 16 : 9);
+      }
+      next.push({
+        el: bgEl,
+        isCompose: false,
+        isOut: Boolean(bgEl.closest('.message-out')),
+        left: r.left - mainRect.left,
+        top,
+        right: r.right - mainRect.left,
+        bottom,
+        width: r.width,
+        height: r.height,
+        radius: meta.radius,
+        headerBottom,
+        panelBottom,
+        meta,
+      });
+    });
+  }
+
+  weatherSurfaces = next;
+}
+
+function syncWeatherCanvasSize() {
+  if (!weatherCanvas || !weatherCanvas.isConnected) return false;
+  if (weatherNeedsResize || weatherWidth <= 0 || weatherHeight <= 0) {
+    const mainEl = weatherCanvas.parentElement;
+    if (!mainEl) return false;
+    weatherWidth = Math.max(1, Math.floor(mainEl.clientWidth));
+    weatherHeight = Math.max(1, Math.floor(mainEl.clientHeight));
+    weatherDpr = Math.min(window.devicePixelRatio || 1, 2);
+    weatherCanvas.width = Math.floor(weatherWidth * weatherDpr);
+    weatherCanvas.height = Math.floor(weatherHeight * weatherDpr);
+    weatherCtx = weatherCanvas.getContext('2d');
+    if (weatherCtx) weatherCtx.setTransform(weatherDpr, 0, 0, weatherDpr, 0, 0);
+    weatherNeedsResize = false;
+    surfaceScanDirty = true;
+  }
+  return { w: weatherWidth, h: weatherHeight };
+}
+
+function spawnParticle(fx, w, h, randomY) {
+  if (fx === 'snow') {
+    const layer = Math.random(); // 0 = far/tiny, 1 = close/soft bokeh
+    const r = 1.4 + layer * 3.1;
+    return {
+      x: Math.random() * w,
+      y: randomY ? Math.random() * h : -8 - Math.random() * 28,
+      vx: -5 + Math.random() * 10,
+      vy: 18 + layer * 36 + Math.random() * 8,
+      r,
+      alpha: 0.34 + layer * 0.56,
+      phase: Math.random() * Math.PI * 2,
+      freq: 0.7 + Math.random() * 1.15,
+      amp: 6 + layer * 14,
+    };
+  }
+  // 2-layer parallax rain: distant subtle drizzle + crisp foreground slanted drops
+  const depth = Math.random(); // < 0.5 far, >= 0.5 near
+  const bucket = depth < 0.35 ? 0 : depth < 0.75 ? 1 : 2;
+  const speed = 360 + depth * 320;
+  return {
+    x: Math.random() * (w + 110),
+    y: randomY ? Math.random() * h : -28 - Math.random() * 90,
+    vx: -52 - depth * 34,
+    vy: speed,
+    len: 10 + depth * 18,
+    bucket,
+  };
+}
+
+function reconcileWeatherParticleCount(fx, w, h) {
+  const density = clamp(globalSettings.weatherDensity ?? 45, 5, 100);
+  const target = fx === 'snow'
+    ? Math.round(18 + (density / 100) * 82)
+    : Math.round(28 + (density / 100) * 104);
+
+  if (weatherEffectActive !== fx) {
+    weatherEffectActive = fx;
+    weatherParticles = [];
+    weatherDrips = [];
+    weatherSplashes = [];
+    weatherRipples = [];
+  }
+  while (weatherParticles.length < target) {
+    weatherParticles.push(spawnParticle(fx, w, h, true));
+  }
+  if (weatherParticles.length > target) {
+    weatherParticles.length = target;
+  }
+}
+
+function exactCornerDrop(x, left, right, radius) {
+  const r = Math.min(radius, (right - left) * 0.5);
+  if (r <= 1) return 0;
+  const dxLeft = x - (left + r);
+  if (dxLeft < 0) {
+    const inside = Math.max(0, r * r - dxLeft * dxLeft);
+    return r - Math.sqrt(inside);
+  }
+  const dxRight = x - (right - r);
+  if (dxRight > 0) {
+    const inside = Math.max(0, r * r - dxRight * dxRight);
+    return r - Math.sqrt(inside);
+  }
+  return 0;
+}
+
+function getOrBuildSnowGeometry(ctx, surf, maxThickness) {
+  const meta = surf.meta;
+  const pileBucket = Math.round(clamp(meta.pile ?? 0.72, 0.25, 1) * 12);
+  const topR = Math.round(surf.top);
+  const leftR = Math.round(surf.left);
+  const widthR = Math.round(surf.width);
+  const key = `${leftR}|${topR}|${widthR}|${Math.round(surf.radius)}|${pileBucket}|${maxThickness.toFixed(1)}`;
+
+  if (meta.pathKey === key && meta.snowPath && meta.rimPath && meta.snowGrad) {
+    return { snowPath: meta.snowPath, rimPath: meta.rimPath, snowGrad: meta.snowGrad, cached: true };
+  }
+
+  const r = Math.min(surf.radius, surf.width * 0.45);
+  const inset = Math.min(r * 0.16, 3);
+  const xStart = surf.left + inset;
+  const xEnd = surf.right - inset;
+  const span = xEnd - xStart;
+  if (span < 16) return null;
+
+  const pileHeight = maxThickness * (0.50 + 0.50 * (pileBucket / 12));
+  const step = Math.max(4, Math.min(7, span / 28));
+  const seed = meta.seed || 1.7;
+  const pts = [];
+
+  for (let x = xStart; x <= xEnd + 0.5; x += step) {
+    const cx = Math.min(x, xEnd);
+    const u = (cx - xStart) / span;
+    const cornerDrop = exactCornerDrop(cx, surf.left, surf.right, r);
+    const taper = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.42);
+    const lumps = 0.60
+      + 0.22 * Math.sin(cx * 0.048 + seed * 3.1)
+      + 0.15 * Math.cos(cx * 0.118 - seed * 5.3)
+      + 0.08 * Math.sin(cx * 0.24 + seed * 1.9);
+    const h = pileHeight * taper * Math.max(0.18, lumps);
+    const baseY = surf.top + cornerDrop + 0.5;
+    pts.push({ x: cx, baseY, crestY: baseY - h });
+  }
+  if (pts.length < 2) return null;
+
+  const snowPath = new Path2D();
+  snowPath.moveTo(pts[0].x, pts[0].baseY);
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const mx = (prev.x + cur.x) * 0.5;
+    const my = (prev.crestY + cur.crestY) * 0.5;
+    snowPath.quadraticCurveTo(prev.x, prev.crestY, mx, my);
+  }
+  const last = pts[pts.length - 1];
+  snowPath.lineTo(last.x, last.baseY);
+  for (let i = pts.length - 2; i >= 0; i--) {
+    snowPath.lineTo(pts[i].x, pts[i].baseY);
+  }
+  snowPath.closePath();
+
+  const rimPath = new Path2D();
+  rimPath.moveTo(pts[0].x, pts[0].baseY);
+  for (let i = 1; i < pts.length; i++) {
+    rimPath.lineTo(pts[i].x, pts[i].baseY);
+  }
+
+  const snowGrad = ctx.createLinearGradient(0, surf.top - pileHeight - 1, 0, surf.top + Math.min(8, r * 0.5));
+  snowGrad.addColorStop(0, 'rgba(250, 252, 255, 0.96)');
+  snowGrad.addColorStop(0.62, 'rgba(222, 237, 255, 0.91)');
+  snowGrad.addColorStop(1, 'rgba(182, 212, 248, 0.78)');
+
+  meta.snowPath = snowPath;
+  meta.rimPath = rimPath;
+  meta.snowGrad = snowGrad;
+  meta.pathKey = key;
+  return { snowPath, rimPath, snowGrad, cached: false };
+}
+
+function drawSnowCap(ctx, surf, maxThickness) {
+  const geo = getOrBuildSnowGeometry(ctx, surf, maxThickness);
+  if (!geo) return false;
+  ctx.fillStyle = geo.snowGrad;
+  ctx.fill(geo.snowPath);
+  ctx.strokeStyle = 'rgba(147, 197, 253, 0.36)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke(geo.rimPath);
+  return geo.cached;
+}
+
+function drawRainRimSheen(ctx, surf, timeSec) {
+  const r = Math.min(surf.radius, surf.width * 0.45);
+  const xStart = surf.left + Math.min(r * 0.3, 6);
+  const xEnd = surf.right - Math.min(r * 0.3, 6);
+  const span = xEnd - xStart;
+  if (span < 18) return;
+
+  const wet = clamp(surf.meta?.wet ?? 0.55, 0.25, 1);
+  // Subtle rounded wet rim highlight
+  ctx.strokeStyle = `rgba(186, 230, 253, ${(0.18 * wet).toFixed(2)})`;
+  ctx.lineWidth = surf.isCompose ? 1.4 : 1.0;
+  ctx.beginPath();
+  ctx.moveTo(xStart, surf.top + exactCornerDrop(xStart, surf.left, surf.right, r) + 0.5);
+  const step = Math.max(6, span / 14);
+  for (let x = xStart + step; x < xEnd; x += step) {
+    ctx.lineTo(x, surf.top + exactCornerDrop(x, surf.left, surf.right, r) + 0.5);
+  }
+  ctx.lineTo(xEnd, surf.top + exactCornerDrop(xEnd, surf.left, surf.right, r) + 0.5);
+  ctx.stroke();
+
+  // Moving specular wet gleam along flat crest
+  const gleamSpan = Math.min(48, span * 0.34);
+  const gx = surf.left + r * 0.5 + (((timeSec * 46 + (surf.meta?.seed || 1) * 63) % Math.max(20, span - r)));
+  const gxEnd = Math.min(surf.right - r * 0.5, gx + gleamSpan);
+  if (gxEnd - gx > 8) {
+    ctx.strokeStyle = `rgba(224, 242, 254, ${(0.42 * wet).toFixed(2)})`;
+    ctx.lineWidth = surf.isCompose ? 1.7 : 1.25;
+    ctx.beginPath();
+    ctx.moveTo(gx, surf.top + 0.5);
+    ctx.lineTo(gxEnd, surf.top + 0.5);
+    ctx.stroke();
+  }
+}
+
+function drawTeardrop(ctx, x, y, rad, stretch, fx) {
+  const topY = y - rad - stretch;
+  ctx.fillStyle = fx === 'snow' ? 'rgba(232, 244, 255, 0.94)' : 'rgba(198, 236, 255, 0.88)';
+  ctx.beginPath();
+  ctx.moveTo(x, topY);
+  ctx.bezierCurveTo(x + rad * 0.9, y - rad * 0.4, x + rad * 1.15, y + rad * 0.85, x, y + rad * 1.1);
+  ctx.bezierCurveTo(x - rad * 1.15, y + rad * 0.85, x - rad * 0.9, y - rad * 0.4, x, topY);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.beginPath();
+  ctx.arc(x - rad * 0.25, y + rad * 0.15, Math.max(0.55, rad * 0.3), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function maybeSpawnBubbleDrip(nowMs, fx) {
+  const rate = clamp(globalSettings.weatherDripRate ?? 25, 0, 100);
+  if (!globalSettings.weatherBubbleFX || rate <= 0) return;
+  const maxConcurrent = fx === 'snow' ? 2 + Math.floor(rate / 35) : 2 + Math.floor(rate / 25);
+  if (weatherDrips.length >= maxConcurrent || nowMs < nextDripSpawnAt) return;
+
+  const composeSurf = weatherSurfaces.find((s) => s.isCompose);
+  const cutoffY = composeSurf ? composeSurf.top - 36 : 9999;
+  const candidates = weatherSurfaces.filter((s) => !s.isCompose && s.bottom < cutoffY && s.width >= 44);
+  if (candidates.length === 0) return;
+
+  const upperFirst = candidates.filter((s) => s.top < cutoffY * 0.72);
+  const pool = upperFirst.length > 0 ? upperFirst : candidates;
+  const sentBias = pool.filter((s) => s.isOut);
+  const pickPool = sentBias.length > 0 && Math.random() < 0.65 ? sentBias : pool;
+  const chosen = pickPool[Math.floor(Math.random() * pickPool.length)];
+  const offsetX = 12 + Math.random() * Math.max(8, chosen.width - 24);
+
+  weatherDrips.push({
+    fx,
+    x: chosen.left + offsetX,
+    dxFromLeft: offsetX,
+    y: chosen.bottom - 0.5,
+    startY: chosen.bottom - 0.5,
+    vy: 0,
+    age: 0,
+    hangDuration: fx === 'snow' ? 0.52 : 0.42,
+    radius: fx === 'snow' ? 1.8 + Math.random() * 0.8 : 2.1 + Math.random() * 0.9,
+    sourceEl: chosen.el,
+  });
+
+  const factor = (105 - rate) / 80;
+  const baseMs = fx === 'snow' ? 1850 : 1250;
+  nextDripSpawnAt = nowMs + Math.max(260, baseMs * factor * (0.7 + Math.random() * 0.6));
+}
+
+function stepWeatherFrame(nowMs) {
+  weatherRaf = null;
+  if (!shouldWeatherAnimate()) return;
+
+  const frameStart = performance.now();
+  const size = syncWeatherCanvasSize();
+  if (!size || !weatherCtx) return;
+  const { w, h } = size;
+
+  const dt = weatherLastTs > 0 ? Math.min((nowMs - weatherLastTs) / 1000, 0.05) : 0.016;
+  weatherLastTs = nowMs;
+  const timeSec = nowMs / 1000;
+
+  if (surfaceScanDirty || nowMs - lastSurfaceScanMs > 320) {
+    rebuildWeatherSurfaces();
+  }
+
+  const fx = globalSettings.weatherEffect;
+  const bubbleFxOn = globalSettings.weatherBubbleFX !== false;
+  const snowPileMax = 2.0 + (clamp(globalSettings.weatherSnowPile ?? 65, 0, 100) / 100) * 5.8;
+
+  reconcileWeatherParticleCount(fx, w, h);
+
+  const ctx = weatherCtx;
+  ctx.clearRect(0, 0, w, h);
+
+  const headerBottom = weatherSurfaces[0]?.headerBottom ?? 0;
+  const panelBottom = weatherSurfaces[0]?.panelBottom ?? h;
+  const composeSurf = weatherSurfaces.find((s) => s.isCompose);
+  const gust = Math.sin(timeSec * 0.45) * 14;
+  let cachedCount = 0;
+
+  // 1. Update & draw falling sky particles
+  if (fx === 'snow') {
+    const sprite = getSnowSprite();
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      p.x += (p.vx + gust * 0.35 + Math.sin(timeSec * p.freq + p.phase) * p.amp) * dt;
+      p.y += p.vy * dt;
+
+      if (bubbleFxOn) {
+        for (let j = 0; j < weatherSurfaces.length; j++) {
+          const s = weatherSurfaces[j];
+          if (p.x >= s.left + 6 && p.x <= s.right - 6 && p.y >= s.top - 2 && p.y <= s.top + 4 && p.y >= headerBottom) {
+            if (s.meta && s.meta.pile < 1) s.meta.pile = Math.min(1, s.meta.pile + 0.02);
+            if (Math.random() < 0.22 && weatherSplashes.length < 32) {
+              weatherSplashes.push({ fx: 'snow', x: p.x, y: s.top - 1, vx: -10 + Math.random() * 20, vy: -14 - Math.random() * 12, r: 1.1, life: 0.3, maxLife: 0.3 });
+            }
+            Object.assign(p, spawnParticle('snow', w, h, false));
+            break;
+          }
+        }
+      }
+
+      if (p.y > h + 10 || p.x < -20 || p.x > w + 20) {
+        Object.assign(p, spawnParticle('snow', w, h, false));
+      }
+
+      ctx.globalAlpha = p.alpha;
+      const d = p.r * 2.2;
+      ctx.drawImage(sprite, p.x - d * 0.5, p.y - d * 0.5, d, d);
+    }
+    ctx.globalAlpha = 1;
+  } else {
+    // 3 alpha-bucketed path batches = 3 stroke() calls/frame instead of ~120
+    const bucketPaths = [new Path2D(), new Path2D(), new Path2D()];
+    for (let i = 0; i < weatherParticles.length; i++) {
+      const p = weatherParticles[i];
+      p.x += (p.vx + gust * 0.6) * dt;
+      p.y += p.vy * dt;
+
+      if (bubbleFxOn) {
+        for (let j = 0; j < weatherSurfaces.length; j++) {
+          const s = weatherSurfaces[j];
+          if (p.x >= s.left + 8 && p.x <= s.right - 8 && p.y >= s.top - 2 && p.y <= s.top + 10 && p.y >= headerBottom) {
+            if (s.meta && s.meta.wet < 1) s.meta.wet = Math.min(1, s.meta.wet + 0.03);
+            if (s.isCompose && Math.random() < 0.28 && weatherRipples.length < 14) {
+              weatherRipples.push({ x: p.x, y: s.top + 0.5, rx: 1.5, maxRx: 8 + Math.random() * 6, life: 0.32, maxLife: 0.32 });
+            }
+            if (Math.random() < 0.25 && weatherSplashes.length < 36) {
+              for (let k = 0; k < 2; k++) {
+                weatherSplashes.push({
+                  fx: 'rain',
+                  x: p.x,
+                  y: s.top,
+                  vx: (k === 0 ? -1 : 1) * (15 + Math.random() * 24),
+                  vy: -(22 + Math.random() * 30),
+                  r: 1.0,
+                  life: 0.26,
+                  maxLife: 0.26,
+                });
+              }
+            }
+            Object.assign(p, spawnParticle('rain', w, h, false));
+            break;
+          }
+        }
+      }
+
+      if (p.y > h + 30 || p.x < -30) {
+        Object.assign(p, spawnParticle('rain', w, h, false));
+      }
+
+      const bp = bucketPaths[p.bucket];
+      bp.moveTo(p.x, p.y);
+      bp.lineTo(p.x - p.vx * 0.028, p.y - p.len);
+    }
+    ctx.lineCap = 'round';
+    const styles = ['rgba(186, 230, 253, 0.16)', 'rgba(186, 230, 253, 0.30)', 'rgba(216, 242, 255, 0.48)'];
+    const widths = [0.85, 1.1, 1.35];
+    for (let b = 0; b < 3; b++) {
+      ctx.strokeStyle = styles[b];
+      ctx.lineWidth = widths[b];
+      ctx.stroke(bucketPaths[b]);
+    }
+  }
+
+  // 2. Surface accumulation (Path2D cached for bubbles & compose box)
+  if (bubbleFxOn && weatherSurfaces.length > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, headerBottom, w, Math.max(0, panelBottom - headerBottom));
+    ctx.clip();
+    for (const s of weatherSurfaces) {
+      if (s.isCompose) continue;
+      if (fx === 'snow') {
+        if (drawSnowCap(ctx, s, Math.min(5.2, snowPileMax * 0.85))) cachedCount++;
+      } else {
+        drawRainRimSheen(ctx, s, timeSec);
+      }
+    }
+    ctx.restore();
+
+    if (composeSurf) {
+      if (fx === 'snow') {
+        if (drawSnowCap(ctx, composeSurf, snowPileMax)) cachedCount++;
+      } else {
+        drawRainRimSheen(ctx, composeSurf, timeSec);
+      }
+    }
+
+    // 3. Scroll-anchored teardrop drips off higher bubbles
+    maybeSpawnBubbleDrip(nowMs, fx);
+    const surfByEl = new Map();
+    for (const s of weatherSurfaces) surfByEl.set(s.el, s);
+
+    for (let i = weatherDrips.length - 1; i >= 0; i--) {
+      const d = weatherDrips[i];
+      d.age += dt;
+      if (d.age < d.hangDuration) {
+        const anchor = surfByEl.get(d.sourceEl);
+        if (!anchor || anchor.bottom < headerBottom + 4 || anchor.bottom > panelBottom) {
+          weatherDrips.splice(i, 1);
+          continue;
+        }
+        d.x = anchor.left + d.dxFromLeft;
+        d.y = anchor.bottom - 0.5;
+        d.startY = d.y;
+        const grow = d.radius * (0.45 + 0.55 * (d.age / d.hangDuration));
+        drawTeardrop(ctx, d.x, d.y + grow * 0.65, grow, grow * 0.85, d.fx);
+        continue;
+      }
+
+      d.vy += (d.fx === 'snow' ? 280 : 410) * dt;
+      d.y += d.vy * dt;
+
+      let hit = d.y > h + 12;
+      if (!hit) {
+        for (const s of weatherSurfaces) {
+          if (s.el === d.sourceEl) continue;
+          if (d.x >= s.left + 8 && d.x <= s.right - 8 && d.y >= s.top - 1 && d.y <= s.top + 8 && d.y > d.startY + 14) {
+            hit = true;
+            if (d.fx === 'rain' && s.isCompose && weatherRipples.length < 16) {
+              weatherRipples.push({ x: d.x, y: s.top + 0.5, rx: 1.5, maxRx: 11, life: 0.34, maxLife: 0.34 });
+            }
+            for (let k = 0; k < 3 && weatherSplashes.length < 44; k++) {
+              weatherSplashes.push({
+                fx: d.fx,
+                x: d.x,
+                y: s.top,
+                vx: (k - 1) * (18 + Math.random() * 20),
+                vy: -(24 + Math.random() * 28),
+                r: 1.1,
+                life: 0.3,
+                maxLife: 0.3,
+              });
+            }
+            break;
+          }
+        }
+      }
+
+      if (hit) {
+        weatherDrips.splice(i, 1);
+        continue;
+      }
+      drawTeardrop(ctx, d.x, d.y, d.radius, Math.min(11, d.vy * 0.026), d.fx);
+    }
+
+    // 4. Expanding elliptical rain ripples on typing box
+    for (let i = weatherRipples.length - 1; i >= 0; i--) {
+      const rp = weatherRipples[i];
+      rp.life -= dt;
+      if (rp.life <= 0) {
+        weatherRipples.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - rp.life / rp.maxLife;
+      const rx = 1.5 + prog * rp.maxRx;
+      ctx.strokeStyle = `rgba(224, 242, 254, ${((1 - prog) * 0.5).toFixed(2)})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, rx, rx * 0.24, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 5. Micro splashes / snowmelt puffs
+    for (let i = weatherSplashes.length - 1; i >= 0; i--) {
+      const sp = weatherSplashes[i];
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        weatherSplashes.splice(i, 1);
+        continue;
+      }
+      sp.vy += 170 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      const a = Math.max(0, sp.life / sp.maxLife) * 0.78;
+      ctx.fillStyle = sp.fx === 'snow' ? `rgba(241, 248, 255, ${a.toFixed(2)})` : `rgba(186, 230, 253, ${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r || 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    weatherDrips = [];
+    weatherSplashes = [];
+    weatherRipples = [];
+  }
+
+  weatherCachedPaths = cachedCount;
+  const frameMs = performance.now() - frameStart;
+  weatherAvgFrameMs = weatherAvgFrameMs === 0 ? frameMs : weatherAvgFrameMs * 0.85 + frameMs * 0.15;
+
+  if (shouldWeatherAnimate()) {
+    weatherRaf = requestAnimationFrame(stepWeatherFrame);
+  }
+}
+
+function stopWeatherEngine(removeCanvas = true) {
+  if (weatherRaf !== null) {
+    cancelAnimationFrame(weatherRaf);
+    weatherRaf = null;
+  }
+  weatherLastTs = 0;
+  if (removeCanvas) {
+    weatherParticles = [];
+    weatherDrips = [];
+    weatherSplashes = [];
+    weatherRipples = [];
+    weatherSurfaces = [];
+    weatherEffectActive = 'off';
+    weatherCachedPaths = 0;
+    weatherAvgFrameMs = 0;
+    weatherWidth = 0;
+    weatherHeight = 0;
+    weatherNeedsResize = true;
+    if (weatherResizeObserver) {
+      weatherResizeObserver.disconnect();
+      weatherResizeObserver = null;
+    }
+    if (weatherScrollTarget) {
+      weatherScrollTarget.removeEventListener('scroll', onWeatherScroll);
+      weatherScrollTarget = null;
+    }
+    if (weatherCanvas) {
+      weatherCanvas.remove();
+      weatherCanvas = null;
+      weatherCtx = null;
+    }
+  }
+}
+
+function onWeatherScroll() {
+  surfaceScanDirty = true;
+}
+
+function syncAtmosphere() {
+  const fx = globalSettings.weatherEffect || 'off';
+  const enabledFx = globalSettings.enabled && !globalSettings.performanceMode && (fx === 'snow' || fx === 'rain');
+  const mainEl = document.querySelector(SEL.main);
+
+  if (!enabledFx || !mainEl) {
+    stopWeatherEngine(!enabledFx || !mainEl);
+    return;
+  }
+
+  if (!weatherCanvas || !weatherCanvas.isConnected || weatherCanvas.parentElement !== mainEl) {
+    stopWeatherEngine(true);
+    weatherCanvas = document.createElement('canvas');
+    weatherCanvas.id = 'wa-theme-weather-canvas';
+    weatherCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;';
+    mainEl.appendChild(weatherCanvas);
+    weatherCtx = weatherCanvas.getContext('2d');
+    weatherNeedsResize = true;
+
+    weatherResizeObserver = new ResizeObserver(() => {
+      weatherNeedsResize = true;
+      surfaceScanDirty = true;
+    });
+    weatherResizeObserver.observe(mainEl);
+  }
+
+  const panelEl = document.querySelector(SEL.chatPanel) || mainEl;
+  if (weatherScrollTarget !== panelEl) {
+    if (weatherScrollTarget) weatherScrollTarget.removeEventListener('scroll', onWeatherScroll);
+    weatherScrollTarget = panelEl;
+    weatherScrollTarget?.addEventListener('scroll', onWeatherScroll, { passive: true });
+  }
+
+  surfaceScanDirty = true;
+
+  if (!shouldWeatherAnimate()) {
+    if (weatherRaf !== null) {
+      cancelAnimationFrame(weatherRaf);
+      weatherRaf = null;
+    }
+    weatherLastTs = 0;
+    return;
+  }
+
+  if (weatherRaf === null) {
+    weatherLastTs = 0;
+    weatherRaf = requestAnimationFrame(stepWeatherFrame);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// FULL STATE APPLY, DIFFED FAST-PATH & INITIALIZATION
+// ---------------------------------------------------------------------------
+const DIFF_KEYS = {
+  weather: ['weatherEffect', 'weatherDensity', 'weatherBubbleFX', 'weatherDripRate', 'weatherSnowPile', 'performanceMode', 'pauseVideoWhenUnfocused', 'zenUiMode'],
+  bubbles: ['outBubbleColor', 'outBubbleOpacity', 'blurOutBubble', 'inBubbleColor', 'inBubbleOpacity', 'blurInBubble', 'blurIntensity', 'autoTextContrast', 'chatBgTintColor', 'chatBgTintOpacity', 'performanceMode'],
+  chatWp: ['globalWallpaper', 'chatBgTintColor', 'chatBgTintOpacity', 'blurIntensity', 'performanceMode'],
+  sidebarWp: ['sidebarWallpaper', 'sidebarTintColor', 'sidebarTintOpacity', 'blurSidebar', 'sidebarBlurIntensity', 'performanceMode'],
+  cssOnly: ['headerColor', 'convHeaderOpacity', 'convHeaderBlur', 'composeFooterColor', 'composeFooterOpacity', 'composeFooterBlur', 'composeBoxColor', 'composeBoxOpacity', 'composeBoxBlur', 'navStripColor', 'navStripOpacity', 'navStripBlur', 'chatlistHeaderColor', 'chatlistHeaderOpacity', 'chatlistHeaderBlur', 'chatCardBgColor', 'chatCardOpacity', 'chatCardBlur', 'chatCardBlurIntensity', 'sidebarColor', 'floatingCards', 'glassRim', 'hideTranslucentTails', 'zenUiMode', 'hideGetAppBanner', 'fontFamily', 'fontSize', 'chatAnimations'],
+  typing: ['chatAnimations', 'performanceMode'],
+};
+
+function valuesEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (!valuesEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+function keysDiffer(prev, next, keys) {
+  for (const k of keys) {
+    if (!valuesEqual(prev[k], next[k])) return true;
+  }
+  return false;
+}
+
+let settingsApplyChain = Promise.resolve();
+
+async function applySettingsDiff(prev, next) {
+  const run = async () => {
+    const baseline = prev || lastAppliedSettings;
+    if (!baseline || baseline.enabled !== next.enabled || !next.enabled) {
+      lastDiffScope = 'full';
+      globalSettings = next;
+      await applyAllFromState();
+      return;
+    }
+
+    const doWeather = keysDiffer(baseline, next, DIFF_KEYS.weather);
+    const doBubbles = keysDiffer(baseline, next, DIFF_KEYS.bubbles);
+    const doChatWp = keysDiffer(baseline, next, DIFF_KEYS.chatWp);
+    const doSidebarWp = keysDiffer(baseline, next, DIFF_KEYS.sidebarWp);
+    const doCss = doBubbles || doSidebarWp || keysDiffer(baseline, next, DIFF_KEYS.cssOnly);
+    const doTyping = keysDiffer(baseline, next, DIFF_KEYS.typing);
+
+    // Commit snapshot before any async await so overlapping updates diff accurately
+    globalSettings = next;
+    lastAppliedSettings = JSON.parse(JSON.stringify(next));
+
+    const scopes = [];
+    if (doCss) { applyGlobalCSS(); scopes.push('css'); }
+    if (doSidebarWp) { await applySidebarBackground(); scopes.push('sidebarWp'); }
+    if (doChatWp) { await applyPerChatBackground(currentChatName); scopes.push('chatWp'); }
+    if (doBubbles) {
+      pendingAllBubbles = true;
+      flushRenderQueue();
+      scopes.push('bubbles');
+    } else if (doTyping) {
+      syncTypingIndicators();
+      scopes.push('typing');
+    }
+    if (doWeather) { syncAtmosphere(); scopes.push('weather'); }
+
+    if (scopes.length) lastDiffScope = scopes.join('+');
+  };
+  settingsApplyChain = settingsApplyChain.then(run, run);
+  return settingsApplyChain;
+}
+
+async function applyAllFromState() {
+  lastDiffScope = 'full';
+  applyGlobalCSS();
+
+  if (!globalSettings.enabled) {
+    removeSidebarBackground();
+    removeBackgroundOverlay({ destroyVideos: true });
+    clearAllStampedStyles();
+    syncTypingIndicators();
+    stopWeatherEngine(true);
+    lastAppliedSettings = JSON.parse(JSON.stringify(globalSettings));
+    window.dispatchEvent(new CustomEvent('wa-theme-ready'));
+    return;
+  }
+
+  tagAllStructuralRegions({ force: true });
+  await applySidebarBackground();
+  if (!currentChatName) currentChatName = detectCurrentChatName();
+  await applyPerChatBackground(currentChatName);
+  typingSyncQueued = true;
+  pendingAllBubbles = true;
+  flushRenderQueue();
+  syncAtmosphere();
+  lastAppliedSettings = JSON.parse(JSON.stringify(globalSettings));
+  window.dispatchEvent(new CustomEvent('wa-theme-ready'));
+}
+
+async function init() {
+  log('Initializing v2...');
+  await loadStorage();
+  currentChatName = detectCurrentChatName();
+  lastChatSwitchAt = Date.now();
+  setupRootLifecycleObserver();
+  setupMenuObserver();
+  setupHoverPrewarm();
+  setupSendPulseListeners();
+  await applyAllFromState();
+  scheduleIdlePrewarm();
+  window.dispatchEvent(new CustomEvent('wa-theme-ready'));
   log('Initialization complete!');
 }
 
-// Deliberately NOT an async listener: an async function returns a Promise,
-// which Chrome does not treat as the `return true` signal that keeps the
-// sendResponse channel open — sendResponse must be called synchronously.
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  log('Received message:', message?.type);
   if (message?.type === 'SETTINGS_UPDATED') {
     (async () => {
-      await loadStorage();
-      applyGlobalCSS();
-      await applySidebarBackground();
-      if (currentChatName) await applyPerChatBackground(currentChatName);
-      stampAllVisibleBubbles();
-      stampAllChatCards();
+      const prevChatSig = JSON.stringify(chatSettings);
+      const res = await chrome.storage.local.get(['globalSettings', 'chatWallpapers']);
+      const nextGlobal = mergeDefaults(res.globalSettings);
+      chatSettings = res.chatWallpapers || {};
+      const nextChatSig = JSON.stringify(chatSettings);
+      const refs = collectReferencedMediaIds(nextGlobal, chatSettings);
+      for (const k of Array.from(videoPool.keys())) {
+        if (!refs.has(k)) {
+          disposePooledVideo(k);
+          urlManager.invalidateKey(k);
+        }
+      }
+      await applySettingsDiff(null, nextGlobal);
+      if (prevChatSig !== nextChatSig) {
+        await applyPerChatBackground(currentChatName);
+        pendingAllBubbles = true;
+        flushRenderQueue();
+      }
     })().catch((e) => error('Failed to apply updated settings:', e));
+  } else if (message?.type === 'PREVIEW_SETTINGS' && message.settings) {
+    const nextGlobal = mergeDefaults(message.settings);
+    applySettingsDiff(null, nextGlobal).catch((e) => error('Live preview failed:', e));
   } else if (message?.type === 'GET_CURRENT_CHAT') {
-    sendResponse({ chatName: currentChatName });
+    const activeName = detectCurrentChatName() || currentChatName;
+    sendResponse({ chatName: activeName });
+  } else if (message?.type === 'OPEN_CHAT_MODAL') {
+    const activeName = detectCurrentChatName() || currentChatName;
+    openChatSettingsModal(activeName);
+    sendResponse({ ok: Boolean(activeName), chatName: activeName });
+  } else if (message?.type === 'RUN_DIAGNOSTIC') {
+    sendResponse(window.waThemesDiagnostic());
   }
 });
 

@@ -1,13 +1,13 @@
-# WhatsApp Themes
+# WhatsApp Themes v2
 
-> **Custom wallpapers and styling for WhatsApp Web.**
+> **High-performance glassmorphism themes, Antigravity Zen UI, animated Snow/Rain weather FX, startup splash, and per-chat wallpapers for WhatsApp Web.**
 
 [![Download ZIP](https://img.shields.io/badge/Download-ZIP-orange?style=for-the-badge&logo=github)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/archive/refs/heads/main.zip)
 [![Download Installer](https://img.shields.io/badge/Download-Installer.bat-blue?style=for-the-badge&logo=windows)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/raw/main/install.bat?download=)
 
 ## ⚡ Windows Easy Install (Anti-Virus Safe)
 
-To install without downloading any executables or triggering Antivirus/SmartScreen blocks, open **PowerShell** and run this command:
+To install without downloading any executables or triggering Antivirus/SmartScreen blocks, open **PowerShell** and run:
 
 ```powershell
 irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension/main/install.ps1 | iex
@@ -15,72 +15,74 @@ irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension
 
 ## Features
 
-- Per-chat wallpapers with image or video backgrounds
-- Global chat wallpaper
-- Sidebar wallpaper (image or video) with tint and blur controls
-- Incoming and outgoing message bubble colours
-- Bubble opacity and optional blur/glass effect
-- Font family and font size controls
-- Header, chat list, navigation strip, and chat card styling
-- Per-chat settings from the WhatsApp Web chat menu
+- **Curated 1-Click Presets**: *Antigravity Zen* (featured), *WhatsApp Default*, *Midnight*, *Emerald*, *AMOLED*, *Oceanic*, and *Warm Dusk*.
+- **Compact 5-Tab Popup UI**: `Style` (with **live mini-chat preview** strip, side-by-side Sent/Received bubble cards, custom emerald progress sliders & typography), `Glass` (side-by-side Chat & Sidebar wallpaper pickers + 6-pill `Surfaces & Bars` switcher with `Glassify` and `0% Bars` shortcuts), `FX`, `Chats`, and `System`.
+- **2026 WDS Full Transparency & Single-Border Cleanup**:
+  - Overrides live WhatsApp Web StyleX tokens (`.xdwp13e` nav rail, `.xk7ee7b` compose capsule, tray, headers, and elevated promo wrappers) so `0%` opacity cleanly reveals wallpapers across every structural bar.
+  - Eliminates nested double borders and native divider hairlines on floating chat cards, search bar, and the `"Type a message"` capsule.
+  - Independent **Typing Area (Compose Pill)** colour, opacity, and backdrop blur controls.
+- **Per-Chat Themes & Obsidian Glass Modal**: Independent image/video wallpapers, dim/tint overlays, and Sent/Received bubble overrides via `⋮` → `Chat Wallpaper & Theme` (instant `requestAnimationFrame` menu injection) or the popup **Chats** tab.
+- **Startup Splash & Live Animations**:
+  - `document_start` animated startup reveal (`Aurora Glass`, `Minimal`, or `Off`) using zero-blur radial-gradient aurora orbs and subtle starlight dots while suppressing WhatsApp's flat loading screen.
+  - Smooth chat-open transitions, outgoing/incoming bubble pop-ins, Enter-key send pulse, and a 3-dot cyan/teal **typing indicator wave** in both the header and sidebar.
+- **Atmosphere Weather FX (`Off` / `Snow` / `Rain`)**:
+  - Lightweight single `<canvas>` overlay with pre-rendered bokeh snow sprites, `Path2D`-cached circular-arc snowdrift caps hugging the rounded shoulders of the typing pill and message bubbles, and **Send-Pulse Snow Puff** on `Enter`.
+  - 2-layer parallax slanted rain (alpha-bucketed strokes), curved wet rim glints, expanding elliptical splash ripples, and occasional scroll-anchored Bezier teardrop drips off higher messages (adjustable drip rate, intensity, and pile thickness).
+  - Auto-pauses when hidden/unfocused or in Low-GPU mode; completely removed when toggled `Off`.
+- **Readability & Optical Polish**:
+  - Real alpha-composited **WCAG 2.1 contrast-ratio solver** that darkens message text, timestamps (`[data-testid="msg-meta"]`), and checkmarks/icons on bright bubbles, plus subtle top-edge specular sheen and rounded quoted-reply framing in Zen UI mode.
+- **Performance, Storage & Safety**:
+  - Split `wa_media_*` storage so theme saves never rewrite large media blobs; automatic v1→v2 migration and WebP image optimization with compression savings status.
+  - 128px/480px video poster layers, 4-slot warm `<video>` DOM pool with hover/idle pre-warming, LRU Blob `ObjectURL` cache with invalidation-epoch race guard, and automatic pause/resume + unexpected-pause self-healing watchdog.
+  - Diffed settings fast-path (`applySettingsDiff` with order-independent comparison and serialized apply chain), fast-skip scoped observers, cached structural refs, and `requestAnimationFrame` read-then-write bubble batching.
+  - Theme JSON export/import with strict schema sanitization (`sanitizeThemeSettings`), orphan cache cleanup, and built-in **Diagnostics**.
 
 ## Install
 
 ### Easy Windows Install
 
 1. Download or clone this repository.
-2. Run `install.bat`.
-3. Pick the folder where the unpacked extension should be installed.
-4. In Chrome, open `chrome://extensions`.
-5. Enable `Developer mode`.
-6. Click `Load unpacked`.
-7. Select the folder chosen in step 3.
-
-The installer also opens a `HOW-TO-INSTALL.txt` file with these steps.
+2. Run `install.bat` and choose where to copy the extension files.
+3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select that folder.
 
 ### Manual Install
 
 1. Download or clone this repository.
 2. Open `chrome://extensions`.
-3. Enable `Developer mode`.
-4. Click `Load unpacked`.
-5. Select this repository folder.
-6. Open `https://web.whatsapp.com/`.
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and select this repository folder (`WhatsApp-Themes-Extension`).
+5. Open `https://web.whatsapp.com/`.
 
-## Usage
+## How Wallpapers Are Rendered
 
-Open the extension popup to configure global theme settings. For per-chat wallpapers and bubble overrides, open a WhatsApp Web chat, click the chat menu, and choose `Chat Wallpaper`.
+Both chat and sidebar wallpapers (image and video) inject dedicated elements at `z-index: -1` inside `isolation: isolate` containers behind WhatsApp's UI, which is made transparent via targeted WDS token overrides. This avoids breaking popovers or colliding with `background-image: none !important` resets.
 
-## How wallpapers are rendered
+## Troubleshooting & Diagnostics
 
-All wallpapers — main chat and sidebar, image and video alike — are injected as a **dedicated element** placed behind WhatsApp's content, which is then made transparent by an injected stylesheet.
+- **Nothing applies after updating:** reload the extension card in `chrome://extensions` and refresh open WhatsApp Web tabs.
+- **Selector or performance check:** use **System → Run Check** in the popup, or open DevTools on WhatsApp Web, switch the console context to **WhatsApp Themes**, and run `waThemesDiagnostic()` or `waThemesDebugBubbles()`.
+- **Verbose logs:** set `DEBUG = true` in `content.js` and `WA_DEBUG = true` in `shared-utils.js`.
 
-This is deliberate: painting an image onto WhatsApp's own containers via `background-image` does not survive `background-image: none !important` rules (whether from WhatsApp's stylesheet or the extension's own transparency CSS, which must reset those same containers). That conflict is what once made sidebar image wallpapers invisible while videos — which always used a dedicated element — kept working. A dedicated element has no such rules targeting it, so it is immune by construction.
+## Development & Verification
 
-## Notes
+Main files:
 
-- Wallpapers are stored as base64 data URLs in `chrome.storage.local` (the `unlimitedStorage` permission covers large videos). Large videos still increase memory usage while Chrome decodes them.
-- Chrome may pause background videos to save power when the tab is hidden or inactive.
-- If WhatsApp Web changes its internal DOM, styling may need selector updates. Selectors in `content.js` (`SEL`) list the historical `data-testid` first with a structural fallback inside `:is()`.
+- `manifest.json` — MV3 manifest (`v2.0.0`), permissions, `document_start` splash + `document_idle` content scripts
+- `startup.js` — zero-blur animated startup splash screen
+- `shared-utils.js` — defaults, presets, WCAG 2.1 contrast solver, schema sanitizer, image/video optimizer, split storage & LRU URL manager
+- `content.js` — WDS transparency/single-border engine, diffed settings fast-path, scoped observers, video pool, animations, Weather FX v2 canvas engine, and glass per-chat modal
+- `popup.html` / `popup.css` / `popup.js` — compact 5-tab settings UI with live mini-chat preview
+- `background.js` — MV3 service worker handling `onInstalled` v1→v2 migration
+- `test/verify.mjs` — automated Chrome for Testing E2E verification suite (excluded from end-user installs by `install.ps1`)
 
-## Troubleshooting
-
-- **Nothing applies after updating the extension:** refresh the WhatsApp Web tab. After an extension reload, the old content script in an already-open tab is orphaned and can no longer talk to the extension.
-- **Something stopped styling after a WhatsApp update:** open DevTools on WhatsApp Web, switch the console context dropdown from "top" to "WhatsApp Themes", and check for warnings. For bubbles, run `waThemesDebugBubbles()` in that same context to see what the extension detects.
-- **Verbose logs:** set `DEBUG = true` at the top of `content.js` (and `WA_DEBUG = true` in `shared-utils.js`), then reload the extension and refresh the tab.
-
-## Development
-
-The extension is a Manifest V3 Chrome extension. Main files:
-
-- `manifest.json` — permissions, content scripts, popup, icons
-- `popup.html` / `popup.css` / `popup.js` — global theme settings UI
-- `content.js` — everything injected into WhatsApp Web: wallpapers, bubble/card stamping, chat detection, per-chat modal
-- `shared-utils.js` — helpers shared by the popup and the content script (loaded first in both contexts)
-- `background.js` — placeholder service worker
-
-Run a syntax check on the scripts with:
+Run syntax checks:
 
 ```powershell
-node --check content.js; node --check popup.js; node --check shared-utils.js
+node --check shared-utils.js; node --check startup.js; node --check content.js; node --check popup.js; node --check background.js; node --check test/verify.mjs
+```
+
+Run the automated E2E harness (requires Chrome for Testing path configured in `test/verify.mjs`):
+
+```powershell
+node test/verify.mjs
 ```

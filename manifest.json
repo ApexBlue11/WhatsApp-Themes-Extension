@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "WhatsApp Themes",
-  "description": "Per-chat wallpapers (image/video), bubble colours, fonts, blur effects and custom themes for WhatsApp Web.",
-  "version": "1.1.0",
+  "description": "High-performance glassmorphism themes, Antigravity Zen UI, per-chat wallpapers (image/video), custom typing box, and fluid animations for WhatsApp Web.",
+  "version": "2.0.0",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -13,6 +13,11 @@
     "https://web.whatsapp.com/*"
   ],
   "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["startup.js"],
+      "run_at": "document_start"
+    },
     {
       "matches": ["https://web.whatsapp.com/*"],
       "js": ["shared-utils.js", "content.js"],
