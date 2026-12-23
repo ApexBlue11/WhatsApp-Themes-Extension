@@ -1,6 +1,6 @@
-# WhatsApp Themes v2
+# WhatsApp Themes v3
 
-> **High-performance glassmorphism themes, Antigravity Zen UI, animated Snow/Rain weather FX, startup splash, and per-chat wallpapers for WhatsApp Web.**
+> **High-performance glassmorphism themes, Antigravity Zen UI, multi-image crossfade slideshows (global, per-chat & sidebar), scroll-locked Snow/Rain Weather FX (per-chat & sidebar), startup splash, and instant-cached video wallpapers for WhatsApp Web.**
 
 [![Download ZIP](https://img.shields.io/badge/Download-ZIP-orange?style=for-the-badge&logo=github)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/archive/refs/heads/main.zip)
 [![Download Installer](https://img.shields.io/badge/Download-Installer.bat-blue?style=for-the-badge&logo=windows)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/raw/main/install.bat?download=)
@@ -12,6 +12,18 @@ To install without downloading any executables or triggering Antivirus/SmartScre
 ```powershell
 irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension/main/install.ps1 | iex
 ```
+
+## What's New in v3.0.0
+
+- **Image Slideshows (Global, Per-Chat & Sidebar):**
+  - Import up to **30 images** via **multi-select** or **folder picker** (`webkitdirectory`) for global Chat BG, Sidebar BG, or any individual chat — alongside single Image and Video wallpaper modes.
+  - **Smooth dual-layer crossfade** (`opacity` transition with `img.decode()` preloading before fading so slides never flash blank), editable **interval** (`3–300s`), **fade duration** (`0.3–3.0s`), and **sequential / shuffle** order.
+  - Compresses large images to WebP (`maxDim: 1920`, `quality: 0.84`, `96px` thumbs), stores slides under split `wa_media_*` keys, decodes only **2 active layers** at once, remembers the last slide per chat/sidebar, and pauses while the tab is hidden.
+- **Zero-Lag Scroll-Locked Snow & Rain FX:**
+  - Snow caps, rain rim sheens, and hanging droplets are mounted as GPU-composited DOM/SVG layers inside each scrolling message bubble, typing capsule, and sidebar chat card — **0px scroll lag and 0px teleporting** while scrolling.
+  - Sky particles, free-falling teardrops, ripples, and splashes run on lightweight `<canvas>` layers (`~0.6ms/frame` chat, `~0.15ms/frame` sidebar).
+- **Per-Chat & Sidebar Weather FX:**
+  - Set Weather FX **globally**, **per chat** (`Inherit`, `Off`, `Snow`, `Rain` with optional intensity, snow pile, drip rate, and bubble-cap overrides inside the chat modal), and independently for the **Sidebar** (`Inherit`, `Off`, `Snow`, `Rain`, intensity, and card accumulation).
 
 ## Features
 
@@ -25,10 +37,10 @@ irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension
 - **Startup Splash & Live Animations**:
   - `document_start` animated startup reveal (`Aurora Glass`, `Minimal`, or `Off`) using zero-blur radial-gradient aurora orbs and subtle starlight dots while suppressing WhatsApp's flat loading screen.
   - Smooth chat-open transitions, outgoing/incoming bubble pop-ins, Enter-key send pulse, and a 3-dot cyan/teal **typing indicator wave** in both the header and sidebar.
-- **Atmosphere Weather FX (`Off` / `Snow` / `Rain`)**:
-  - Lightweight single `<canvas>` overlay with pre-rendered bokeh snow sprites, `Path2D`-cached circular-arc snowdrift caps hugging the rounded shoulders of the typing pill and message bubbles, and **Send-Pulse Snow Puff** on `Enter`.
-  - 2-layer parallax slanted rain (alpha-bucketed strokes), curved wet rim glints, expanding elliptical splash ripples, and occasional scroll-anchored Bezier teardrop drips off higher messages (adjustable drip rate, intensity, and pile thickness).
-  - Auto-pauses when hidden/unfocused or in Low-GPU mode; completely removed when toggled `Off`.
+- **Atmosphere Weather FX (`Off` / `Snow` / `Rain` — Chat, Per-Chat & Sidebar)**:
+  - Pre-rendered bokeh snow sprites, scroll-locked SVG snowdrift caps hugging the rounded shoulders of the typing pill, message bubbles, and sidebar chat cards, plus **Send-Pulse Snow Puff** on `Enter`.
+  - 2-layer parallax slanted rain (alpha-bucketed strokes), wet rim glints, expanding elliptical splash ripples, and occasional scroll-locked hanging teardrop drips off higher messages (adjustable drip rate, intensity, and pile thickness).
+  - Auto-pauses when hidden/unfocused or in Low-GPU mode; completely removes canvases and DOM caps when toggled `Off`.
 - **Readability & Optical Polish**:
   - Real alpha-composited **WCAG 2.1 contrast-ratio solver** that darkens message text, timestamps (`[data-testid="msg-meta"]`), and checkmarks/icons on bright bubbles, plus subtle top-edge specular sheen and rounded quoted-reply framing in Zen UI mode.
 - **Performance, Storage & Safety**:
@@ -67,10 +79,10 @@ Both chat and sidebar wallpapers (image and video) inject dedicated elements at 
 
 Main files:
 
-- `manifest.json` — MV3 manifest (`v2.0.0`), permissions, `document_start` splash + `document_idle` content scripts
+- `manifest.json` — MV3 manifest (`v3.0.0`), permissions, `document_start` splash + `document_idle` content scripts
 - `startup.js` — zero-blur animated startup splash screen
-- `shared-utils.js` — defaults, presets, WCAG 2.1 contrast solver, schema sanitizer, image/video optimizer, split storage & LRU URL manager
-- `content.js` — WDS transparency/single-border engine, diffed settings fast-path, scoped observers, video pool, animations, Weather FX v2 canvas engine, and glass per-chat modal
+- `shared-utils.js` — defaults, presets, WCAG 2.1 contrast solver, schema sanitizer, image/video/slideshow optimizer (`WA_SLIDESHOW_MAX_IMAGES = 30`), split storage & LRU URL manager (`maxCache = 24`)
+- `content.js` — WDS transparency/single-border engine, diffed settings fast-path, scoped observers, dual-layer crossfade slideshow controller, video pool, animations, dual scroll-locked Weather FX v3 engine, and glass per-chat modal
 - `popup.html` / `popup.css` / `popup.js` — compact 5-tab settings UI with live mini-chat preview
 - `background.js` — MV3 service worker handling `onInstalled` v1→v2 migration
 - `test/verify.mjs` — automated Chrome for Testing E2E verification suite (excluded from end-user installs by `install.ps1`)

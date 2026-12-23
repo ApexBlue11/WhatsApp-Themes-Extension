@@ -83,10 +83,13 @@ let typingSyncQueued = false;
 let chatWpGeneration = 0;
 let sidebarWpGeneration = 0;
 
-const urlManager = createSlotUrlManager(12);
+const urlManager = createSlotUrlManager(24);
 const videoPool = new Map(); // mediaKey -> HTMLVideoElement (LRU cache)
 const bubbleBgCache = new WeakMap();
 const stampedBgElements = new Set();
+const slideshowIndexMemory = new Map(); // key -> last slide index
+let chatSlideshowCtrl = null;
+let sidebarSlideshowCtrl = null;
 
 // rAF / hidden-tab batch scheduler state
 const pendingBubbles = new Set();
@@ -106,30 +109,11 @@ let lastAppliedSettings = null;
 let activeChatWpState = { sig: null, mediaKey: null, type: null, mainEl: null };
 let activeSidebarWpState = { sig: null, mediaKey: null, type: null, containerEl: null };
 
-// Atmosphere (Snow & Rain + bubble accumulation / drips) state
-let weatherCanvas = null;
-let weatherCtx = null;
-let weatherRaf = null;
-let weatherLastTs = 0;
-let weatherEffectActive = 'off';
-let weatherWidth = 0;
-let weatherHeight = 0;
-let weatherDpr = 1;
-let weatherNeedsResize = true;
+// Atmosphere v3 (Scroll-locked DOM bubble/card caps + dual canvas sky/drips)
 let weatherSnowSprite = null;
-let weatherParticles = [];
-let weatherDrips = [];
-let weatherSplashes = [];
-let weatherRipples = [];
-let weatherSurfaces = [];
-let weatherAvgFrameMs = 0;
-let weatherCachedPaths = 0;
-let surfaceScanDirty = true;
-let lastSurfaceScanMs = 0;
-let weatherScrollTarget = null;
-let weatherResizeObserver = null;
+let chatWeatherEngine = null;
+let sidebarWeatherEngine = null;
 let nextBubbleSeed = 1;
-let nextDripSpawnAt = 0;
 const bubbleWeatherMeta = new WeakMap();
 
 // ---------------------------------------------------------------------------
@@ -528,16 +512,23 @@ async function persistChatSettings(chatName, data) {
 
 async function deleteChatSettings(chatName) {
   const existing = chatSettings[chatName];
-  const oldMediaId = existing?.wallpaperMediaId;
+  const oldIds = [];
+  if (existing?.wallpaperMediaId) oldIds.push(existing.wallpaperMediaId);
+  if (Array.isArray(existing?.wallpaperSlides)) {
+    for (const sl of existing.wallpaperSlides) {
+      if (sl?.mediaId) oldIds.push(sl.mediaId);
+    }
+  }
   delete chatSettings[chatName];
   await chrome.storage.local.set({ chatWallpapers: chatSettings });
-  if (oldMediaId) {
+  if (oldIds.length) {
     const refs = collectReferencedMediaIds(globalSettings, chatSettings);
-    if (!refs.has(oldMediaId)) {
-      disposePooledVideo(oldMediaId);
-      urlManager.invalidateKey(oldMediaId);
-      await deleteMediaKeys([oldMediaId]);
+    const unused = oldIds.filter((id) => !refs.has(id));
+    for (const id of unused) {
+      disposePooledVideo(id);
+      urlManager.invalidateKey(id);
     }
+    if (unused.length) await deleteMediaKeys(unused);
   }
 }
 
@@ -840,6 +831,8 @@ function onUserActivityCheckVideo() {
 document.addEventListener('visibilitychange', () => {
   syncVideoPlaybackState();
   syncAtmosphere();
+  chatSlideshowCtrl?.syncVisibility();
+  sidebarSlideshowCtrl?.syncVisibility();
   if (!document.hidden && (pendingBubbles.size > 0 || pendingAllBubbles)) {
     flushRenderQueue();
   }
@@ -1160,6 +1153,87 @@ function applyGlobalCSS() {
       }
     `);
   }
+
+  // Scroll-locked DOM weather caps (GPU compositor moves them pixel-for-pixel with bubbles/cards!)
+  parts.push(`
+    @keyframes waRainSheenSlide {
+      0%   { background-position: -120px 0; }
+      100% { background-position: 260px 0; }
+    }
+    @keyframes waHangDripGrow {
+      0%   { transform: translateX(-50%) scale(0.35); opacity: 0.4; }
+      70%  { transform: translateX(-50%) scale(1.0); opacity: 0.96; }
+      100% { transform: translateX(-50%) scale(1.12, 1.38); opacity: 0.98; }
+    }
+    .wa-wp-slide-layer {
+      position: absolute !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      pointer-events: none !important;
+      will-change: opacity;
+    }
+    .wa-weather-cap {
+      position: absolute !important;
+      left: 0 !important;
+      right: 0 !important;
+      pointer-events: none !important;
+      z-index: 3 !important;
+      overflow: visible !important;
+    }
+    .wa-weather-cap[data-wa-cap="snow"] {
+      bottom: calc(100% - 2px) !important;
+      height: 12px !important;
+      transform-origin: center bottom !important;
+      will-change: transform;
+    }
+    .wa-weather-cap[data-wa-cap="snow"].wa-cap-inset {
+      bottom: auto !important;
+      top: 0 !important;
+      transform-origin: center top !important;
+    }
+    .wa-weather-cap[data-wa-cap="snow"] svg {
+      display: block !important;
+      width: 100% !important;
+      height: 100% !important;
+      overflow: visible !important;
+    }
+    .wa-weather-cap[data-wa-cap="rain"] {
+      top: 0 !important;
+      height: 2px !important;
+      border-radius: inherit !important;
+      background-image: linear-gradient(
+        90deg,
+        rgba(186, 230, 253, 0.10) 0%,
+        rgba(186, 230, 253, 0.18) 38%,
+        rgba(224, 242, 254, 0.62) 50%,
+        rgba(186, 230, 253, 0.18) 62%,
+        rgba(186, 230, 253, 0.10) 100%
+      ) !important;
+      background-size: 240px 100% !important;
+      animation: waRainSheenSlide 4.2s linear infinite !important;
+    }
+    .wa-weather-hang-drip {
+      position: absolute !important;
+      bottom: -5px !important;
+      width: 4.5px !important;
+      height: 6.5px !important;
+      border-radius: 50% 50% 55% 55% / 70% 70% 40% 40% !important;
+      pointer-events: none !important;
+      z-index: 4 !important;
+      transform-origin: top center !important;
+      animation: waHangDripGrow 0.48s ease-in forwards !important;
+    }
+    .wa-weather-hang-drip[data-fx="snow"] {
+      background: radial-gradient(circle at 35% 65%, #fff, rgba(222, 238, 255, 0.92));
+      box-shadow: 0 1px 3px rgba(186, 230, 253, 0.45);
+    }
+    .wa-weather-hang-drip[data-fx="rain"] {
+      background: radial-gradient(circle at 35% 65%, rgba(255, 255, 255, 0.92), rgba(186, 230, 253, 0.85));
+      box-shadow: 0 1px 3px rgba(125, 211, 252, 0.4);
+    }
+  `);
 
   // Optional hide "Get WhatsApp for Windows" banner & clear elevated surface tokens on it
   if (s.hideGetAppBanner) {
@@ -1620,7 +1694,7 @@ function flushRenderQueue() {
     }
   }
 
-  if (writePlan.length > 0) surfaceScanDirty = true;
+  if (writePlan.length > 0) chatWeatherEngine?.markDirty();
   lastBatchMs = Number((performance.now() - t0).toFixed(2));
 }
 
@@ -1672,37 +1746,41 @@ window.waThemesDiagnostic = function waThemesDiagnostic() {
     .filter((el) => !el.parentElement?.closest(SEL.chatListItem)).length;
   const bubblesCount = document.querySelectorAll(SEL.bubbleSelectors.join(',')).length;
 
-  return {
-    version: '2.0.0',
-    enabled: !!globalSettings.enabled,
-    performanceMode: !!globalSettings.performanceMode,
-    currentChatName,
-    selectorsMatched: {
-      main: !!mainEl,
-      side: !!sideEl,
-      paneSide: !!paneSide,
-      navStrip: !!navStripEl,
-      convHeader: !!convHeader,
-      composeFooter: !!composeFooter,
-      composeBox: !!composeBoxEl,
-      chatlistHeader: !!chatlistHeader,
-      promoBanner: !!promoBannerEl,
-      chatCardsCount,
-      bubblesCount,
-    },
-    bgOverlayPresent: Boolean(bgOverlay && bgOverlay.isConnected),
-    sidebarOverlayPresent: Boolean(sidebarOverlay && sidebarOverlay.isConnected),
-    sidebarMode: sidebarContainerMode,
-    activeObjectUrls: urlManager.activeCount(),
-    pooledVideos: videoPool.size,
-    stampedBubblesTracked: stampedBgElements.size,
-    lastBatchMs,
-    perf: {
-      observerChecksSkipped,
-      lastDiffScope,
-    },
-    weather: getWeatherDiagnostic(),
-  };
+    return {
+      version: '3.0.0',
+      enabled: !!globalSettings.enabled,
+      performanceMode: !!globalSettings.performanceMode,
+      currentChatName,
+      selectorsMatched: {
+        main: !!mainEl,
+        side: !!sideEl,
+        paneSide: !!paneSide,
+        navStrip: !!navStripEl,
+        convHeader: !!convHeader,
+        composeFooter: !!composeFooter,
+        composeBox: !!composeBoxEl,
+        chatlistHeader: !!chatlistHeader,
+        promoBanner: !!promoBannerEl,
+        chatCardsCount,
+        bubblesCount,
+      },
+      bgOverlayPresent: Boolean(bgOverlay && bgOverlay.isConnected),
+      sidebarOverlayPresent: Boolean(sidebarOverlay && sidebarOverlay.isConnected),
+      sidebarMode: sidebarContainerMode,
+      activeObjectUrls: urlManager.activeCount(),
+      pooledVideos: videoPool.size,
+      stampedBubblesTracked: stampedBgElements.size,
+      domWeatherCapsCount: document.querySelectorAll('.wa-weather-cap').length,
+      chatSlideshow: chatSlideshowCtrl ? chatSlideshowCtrl.getState() : null,
+      sidebarSlideshow: sidebarSlideshowCtrl ? sidebarSlideshowCtrl.getState() : null,
+      lastBatchMs,
+      perf: {
+        observerChecksSkipped,
+        lastDiffScope,
+      },
+      weather: chatWeatherEngine ? chatWeatherEngine.getDiagnostic() : { effect: 'off', canvasPresent: false, running: false },
+      sidebarWeather: sidebarWeatherEngine ? sidebarWeatherEngine.getDiagnostic() : { effect: 'off', canvasPresent: false, running: false },
+    };
 };
 
 // ---------------------------------------------------------------------------
@@ -1735,7 +1813,207 @@ function suppressWABackground(on) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// DUAL-LAYER CROSSFADE SLIDESHOW CONTROLLER (MAX 2 DECODED IMAGES IN RAM)
+// ---------------------------------------------------------------------------
+function getSlideshowSig(slides, cfg) {
+  const ids = (slides || []).map((s) => s?.mediaId || '').join(',');
+  return `slides:${ids}`;
+}
+
+function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, config, blurPx = 0 }) {
+  const validSlides = (slides || []).filter((s) => s?.mediaId || s?.data);
+  let cfg = normalizeSlideshowConfig(config);
+  let currentBlurPx = blurPx;
+  let disposed = false;
+  let timerId = null;
+  let transitioning = false;
+  let transitionCount = 0;
+
+  let currentIndex = slideshowIndexMemory.get(memoryKey) ?? 0;
+  if (currentIndex >= validSlides.length || currentIndex < 0) currentIndex = 0;
+
+  const makeLayer = () => {
+    const img = document.createElement('img');
+    img.className = 'wa-wp-media wa-wp-slide-layer';
+    img.alt = '';
+    img.decoding = 'async';
+    img.style.opacity = '0';
+    img.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
+    if (currentBlurPx > 0) {
+      img.style.filter = `blur(${currentBlurPx}px)`;
+      img.style.transform = 'scale(1.06)';
+    }
+    return img;
+  };
+
+  const layerA = makeLayer();
+  const layerB = makeLayer();
+  overlay.appendChild(layerA);
+  overlay.appendChild(layerB);
+
+  let front = layerA;
+  let back = layerB;
+  let activeSlotFlip = false;
+
+  const pickNextIndex = () => {
+    if (validSlides.length <= 1) return 0;
+    if (cfg.order === 'shuffle') {
+      let next = Math.floor(Math.random() * validSlides.length);
+      if (next === currentIndex) next = (next + 1) % validSlides.length;
+      return next;
+    }
+    return (currentIndex + 1) % validSlides.length;
+  };
+
+  const preloadNeighbor = () => {
+    if (disposed || validSlides.length <= 1) return;
+    const nextIdx = pickNextIndex();
+    const ref = validSlides[nextIdx];
+    if (ref) urlManager.resolveMedia(`${slotPrefix}_preload`, { mediaId: ref.mediaId, data: ref.data, type: 'image' }).catch(() => {});
+  };
+
+  const scheduleNext = () => {
+    clearTimeout(timerId);
+    timerId = null;
+    if (disposed || validSlides.length <= 1 || document.hidden || !globalSettings.enabled) return;
+    timerId = setTimeout(() => {
+      timerId = null;
+      advanceNow();
+    }, cfg.intervalSec * 1000);
+  };
+
+  async function showSlide(index, { instant = false } = {}) {
+    if (disposed || !overlay.isConnected || !validSlides.length) return false;
+    const safeIdx = ((index % validSlides.length) + validSlides.length) % validSlides.length;
+    const slide = validSlides[safeIdx];
+    const slotName = activeSlotFlip ? `${slotPrefix}_a` : `${slotPrefix}_b`;
+    const resolved = await urlManager.resolveMedia(slotName, {
+      mediaId: slide.mediaId,
+      data: slide.data,
+      type: 'image',
+    }).catch(() => null);
+    if (disposed || !overlay.isConnected || !resolved?.url) return false;
+
+    const target = instant ? front : back;
+    target.style.transition = instant ? 'none' : `opacity ${cfg.transitionMs}ms ease-in-out`;
+    target.src = resolved.url;
+
+    if (typeof target.decode === 'function') {
+      await target.decode().catch(() => {});
+    }
+    if (disposed || !overlay.isConnected) return false;
+
+    if (instant) {
+      front.style.opacity = '1';
+      back.style.opacity = '0';
+      void front.offsetWidth;
+      front.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
+      back.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
+      currentIndex = safeIdx;
+      slideshowIndexMemory.set(memoryKey, currentIndex);
+      preloadNeighbor();
+      scheduleNext();
+      return true;
+    }
+
+    // Force layout flush so the opacity crossfade animates cleanly on both layers
+    front.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
+    back.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
+    void target.offsetWidth;
+    back.style.opacity = '1';
+    front.style.opacity = '0';
+
+    const prevFront = front;
+    front = back;
+    back = prevFront;
+    activeSlotFlip = !activeSlotFlip;
+    currentIndex = safeIdx;
+    transitionCount += 1;
+    slideshowIndexMemory.set(memoryKey, currentIndex);
+    preloadNeighbor();
+    scheduleNext();
+    return true;
+  }
+
+  async function advanceNow(explicitIndex = null) {
+    if (disposed || transitioning || validSlides.length <= 1) return false;
+    transitioning = true;
+    try {
+      const nextIdx = explicitIndex != null ? explicitIndex : pickNextIndex();
+      return await showSlide(nextIdx, { instant: false });
+    } finally {
+      transitioning = false;
+    }
+  }
+
+  function updateConfig(nextConfig, nextBlurPx) {
+    cfg = normalizeSlideshowConfig(nextConfig);
+    currentBlurPx = nextBlurPx;
+    for (const img of [layerA, layerB]) {
+      img.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
+      if (currentBlurPx > 0) {
+        img.style.filter = `blur(${currentBlurPx}px)`;
+        img.style.transform = 'scale(1.06)';
+      } else {
+        img.style.filter = '';
+        img.style.transform = '';
+      }
+    }
+    scheduleNext();
+  }
+
+  function syncVisibility() {
+    if (document.hidden || !globalSettings.enabled) {
+      clearTimeout(timerId);
+      timerId = null;
+    } else if (timerId === null && validSlides.length > 1) {
+      scheduleNext();
+    }
+  }
+
+  function destroy() {
+    disposed = true;
+    clearTimeout(timerId);
+    timerId = null;
+    urlManager.revokeSlot(`${slotPrefix}_a`);
+    urlManager.revokeSlot(`${slotPrefix}_b`);
+    urlManager.revokeSlot(`${slotPrefix}_preload`);
+    layerA.removeAttribute('src');
+    layerB.removeAttribute('src');
+  }
+
+  function getState() {
+    return {
+      memoryKey,
+      index: currentIndex,
+      count: validSlides.length,
+      intervalSec: cfg.intervalSec,
+      transitionMs: cfg.transitionMs,
+      order: cfg.order,
+      transitionCount,
+      frontOpacity: front.style.opacity,
+      backOpacity: back.style.opacity,
+      transitionCss: front.style.transition,
+    };
+  }
+
+  // Start lazily when overlay is connected (or after caller inserts overlay into DOM)
+  let started = false;
+  function start() {
+    if (started || disposed) return Promise.resolve(false);
+    started = true;
+    return showSlide(currentIndex, { instant: true });
+  }
+
+  return { start, advanceNow, updateConfig, syncVisibility, destroy, getState };
+}
+
 function removeBackgroundOverlay({ destroyVideos = false } = {}) {
+  if (chatSlideshowCtrl) {
+    chatSlideshowCtrl.destroy();
+    chatSlideshowCtrl = null;
+  }
   if (bgOverlay) {
     const v = bgOverlay.querySelector('video');
     if (v) {
@@ -1810,7 +2088,19 @@ async function applyPerChatBackground(chatName) {
   let tintColor = globalSettings.chatBgTintColor || '#0b141a';
   let tintOpacity = globalSettings.chatBgTintOpacity ?? 0;
 
-  if ((cs.wallpaperType === 'image' || cs.wallpaperType === 'video') && (cs.wallpaperMediaId || cs.wallpaperData)) {
+  if ((cs.wallpaperType === 'slideshow') && Array.isArray(cs.wallpaperSlides) && cs.wallpaperSlides.length > 0) {
+    mediaRef = {
+      type: 'slideshow',
+      slides: cs.wallpaperSlides,
+      slideshowConfig: normalizeSlideshowConfig(cs.wallpaperSlideshow || {}),
+      memoryKey: `chat:${chatName}`,
+    };
+    blur = !!cs.wallpaperBlur;
+    if (cs.wallpaperTintOpacity != null) {
+      tintOpacity = cs.wallpaperTintOpacity;
+      tintColor = cs.wallpaperTintColor || tintColor;
+    }
+  } else if ((cs.wallpaperType === 'image' || cs.wallpaperType === 'video') && (cs.wallpaperMediaId || cs.wallpaperData)) {
     mediaRef = {
       mediaId: cs.wallpaperMediaId || null,
       data: cs.wallpaperData || null,
@@ -1823,12 +2113,24 @@ async function applyPerChatBackground(chatName) {
       tintColor = cs.wallpaperTintColor || tintColor;
     }
   } else if (globalSettings.globalWallpaper) {
-    mediaRef = globalSettings.globalWallpaper;
-    blur = !!globalSettings.globalWallpaper.blur;
+    const gw = globalSettings.globalWallpaper;
+    if (gw.type === 'slideshow' && Array.isArray(gw.slides) && gw.slides.length > 0) {
+      mediaRef = {
+        type: 'slideshow',
+        slides: gw.slides,
+        slideshowConfig: normalizeSlideshowConfig(gw),
+        memoryKey: 'global',
+      };
+    } else if (gw.mediaId || gw.data) {
+      mediaRef = gw;
+    }
+    blur = !!gw.blur;
   }
 
   const blurPx = blur && !globalSettings.performanceMode ? clamp(globalSettings.blurIntensity || 8, 1, 30) : 0;
-  const mediaKey = getMediaKey(mediaRef);
+  const mediaKey = mediaRef?.type === 'slideshow'
+    ? getSlideshowSig(mediaRef.slides, mediaRef.slideshowConfig)
+    : getMediaKey(mediaRef);
   const hasTintOnly = !mediaRef && clamp(tintOpacity, 0, 100) > 0;
 
   if (!mediaRef && !hasTintOnly) {
@@ -1836,9 +2138,12 @@ async function applyPerChatBackground(chatName) {
     return;
   }
 
-  const sig = `${mediaKey || 'none'}|${mediaRef?.type || 'tint'}|${blurPx}|${tintColor}|${tintOpacity}`;
+  const slideCfgSig = mediaRef?.type === 'slideshow'
+    ? `|${mediaRef.slideshowConfig.intervalSec}|${mediaRef.slideshowConfig.transitionMs}|${mediaRef.slideshowConfig.order}`
+    : '';
+  const sig = `${mediaKey || 'none'}|${mediaRef?.type || 'tint'}|${blurPx}|${tintColor}|${tintOpacity}${slideCfgSig}`;
 
-  // Reuse mounted overlay if same media is already active in #main
+  // Reuse mounted overlay if same media (or same slideshow slide list) is already active in #main
   if (
     bgOverlay &&
     bgOverlay.isConnected &&
@@ -1847,7 +2152,12 @@ async function applyPerChatBackground(chatName) {
     activeChatWpState.type === (mediaRef?.type || 'tint')
   ) {
     if (activeChatWpState.sig !== sig) {
-      updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity);
+      if (mediaRef?.type === 'slideshow' && chatSlideshowCtrl) {
+        chatSlideshowCtrl.updateConfig(mediaRef.slideshowConfig, blurPx);
+        updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity);
+      } else {
+        updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity);
+      }
       activeChatWpState.sig = sig;
     }
     syncVideoPlaybackState();
@@ -1855,7 +2165,7 @@ async function applyPerChatBackground(chatName) {
   }
 
   let resolved = null;
-  if (mediaRef) {
+  if (mediaRef && mediaRef.type !== 'slideshow') {
     resolved = await urlManager.resolveMedia('chat', mediaRef);
     if (gen !== chatWpGeneration) return;
     if (!resolved?.url) {
@@ -1867,6 +2177,10 @@ async function applyPerChatBackground(chatName) {
 
   if (gen !== chatWpGeneration || !mainEl.isConnected) return;
 
+  if (chatSlideshowCtrl) {
+    chatSlideshowCtrl.destroy();
+    chatSlideshowCtrl = null;
+  }
   // Park previous video in LRU pool instead of destroying it!
   if (bgOverlay) {
     const oldVid = bgOverlay.querySelector('video');
@@ -1879,7 +2193,16 @@ async function applyPerChatBackground(chatName) {
   overlay.id = 'wa-theme-bg-overlay';
   overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:hidden;pointer-events:none;';
 
-  if (mediaRef?.type === 'image') {
+  if (mediaRef?.type === 'slideshow') {
+    chatSlideshowCtrl = createSlideshowController({
+      slotPrefix: 'chatSlide',
+      memoryKey: mediaRef.memoryKey || 'global',
+      overlay,
+      slides: mediaRef.slides,
+      config: mediaRef.slideshowConfig,
+      blurPx,
+    });
+  } else if (mediaRef?.type === 'image') {
     const imgDiv = document.createElement('div');
     imgDiv.className = 'wa-wp-media';
     imgDiv.style.cssText = `position:absolute;inset:0;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
@@ -1918,6 +2241,7 @@ async function applyPerChatBackground(chatName) {
 
   bgOverlay = overlay;
   activeChatWpState = { sig, mediaKey, type: mediaRef?.type || 'tint', mainEl };
+  if (chatSlideshowCtrl) chatSlideshowCtrl.start();
   syncVideoPlaybackState();
 }
 
@@ -1925,6 +2249,10 @@ async function applyPerChatBackground(chatName) {
 // SIDEBAR BACKGROUND (SPANS NAV RAIL + #SIDE WITH WDS TRANSPARENCY)
 // ---------------------------------------------------------------------------
 function removeSidebarBackground() {
+  if (sidebarSlideshowCtrl) {
+    sidebarSlideshowCtrl.destroy();
+    sidebarSlideshowCtrl = null;
+  }
   if (sidebarResizeObserver) {
     sidebarResizeObserver.disconnect();
     sidebarResizeObserver = null;
@@ -1967,7 +2295,8 @@ async function applySidebarBackground() {
   }
 
   const wp = globalSettings.sidebarWallpaper;
-  if (!wp || (!wp.mediaId && !wp.data)) {
+  const isSlideshow = wp?.type === 'slideshow' && Array.isArray(wp.slides) && wp.slides.length > 0;
+  if (!wp || (!isSlideshow && !wp.mediaId && !wp.data)) {
     removeSidebarBackground();
     return;
   }
@@ -1984,8 +2313,10 @@ async function applySidebarBackground() {
     : 0;
   const tintColor = globalSettings.sidebarTintColor || '#111b21';
   const tintOpacity = globalSettings.sidebarTintOpacity ?? 0;
-  const mediaKey = getMediaKey(wp);
-  const sig = `${mediaKey}|${wp.type}|${blurPx}|${tintColor}|${tintOpacity}|${mode}`;
+  const slideCfg = isSlideshow ? normalizeSlideshowConfig(wp) : null;
+  const mediaKey = isSlideshow ? getSlideshowSig(wp.slides, slideCfg) : getMediaKey(wp);
+  const slideCfgSig = isSlideshow ? `|${slideCfg.intervalSec}|${slideCfg.transitionMs}|${slideCfg.order}` : '';
+  const sig = `${mediaKey}|${wp.type}|${blurPx}|${tintColor}|${tintOpacity}|${mode}${slideCfgSig}`;
 
   if (
     sidebarOverlay &&
@@ -1997,6 +2328,9 @@ async function applySidebarBackground() {
     sidebarContainerMode = mode;
     syncSidebarMediaGeometry();
     if (activeSidebarWpState.sig !== sig) {
+      if (isSlideshow && sidebarSlideshowCtrl) {
+        sidebarSlideshowCtrl.updateConfig(slideCfg, blurPx);
+      }
       updateOverlayFilterAndTint(sidebarOverlay, blurPx, tintColor, tintOpacity);
       activeSidebarWpState.sig = sig;
     }
@@ -2004,14 +2338,21 @@ async function applySidebarBackground() {
     return;
   }
 
-  const resolved = await urlManager.resolveMedia('sidebar', wp);
-  if (gen !== sidebarWpGeneration || !container.isConnected) return;
-  if (!resolved?.url) {
-    warn('Failed to resolve sidebar wallpaper media');
-    removeSidebarBackground();
-    return;
+  let resolved = null;
+  if (!isSlideshow) {
+    resolved = await urlManager.resolveMedia('sidebar', wp);
+    if (gen !== sidebarWpGeneration || !container.isConnected) return;
+    if (!resolved?.url) {
+      warn('Failed to resolve sidebar wallpaper media');
+      removeSidebarBackground();
+      return;
+    }
   }
 
+  if (sidebarSlideshowCtrl) {
+    sidebarSlideshowCtrl.destroy();
+    sidebarSlideshowCtrl = null;
+  }
   if (sidebarOverlay) {
     const oldVid = sidebarOverlay.querySelector('video');
     if (oldVid) disposeVideoElement(oldVid);
@@ -2029,7 +2370,16 @@ async function applySidebarBackground() {
   media.id = 'wa-theme-sidebar-media';
   media.style.cssText = 'position:absolute;top:0;bottom:0;left:0;z-index:-1;pointer-events:none;overflow:hidden;';
 
-  if (wp.type === 'image') {
+  if (isSlideshow) {
+    sidebarSlideshowCtrl = createSlideshowController({
+      slotPrefix: 'sidebarSlide',
+      memoryKey: 'sidebar',
+      overlay: media,
+      slides: wp.slides,
+      config: slideCfg,
+      blurPx,
+    });
+  } else if (wp.type === 'image') {
     const imgDiv = document.createElement('div');
     imgDiv.className = 'wa-wp-media';
     imgDiv.style.cssText = `position:absolute;inset:0;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
@@ -2117,7 +2467,9 @@ async function applySidebarBackground() {
   }
 
   activeSidebarWpState = { sig, mediaKey, type: wp.type, containerEl: container };
+  if (sidebarSlideshowCtrl) sidebarSlideshowCtrl.start();
   syncVideoPlaybackState();
+  sidebarWeatherEngine?.sync();
 }
 
 // ---------------------------------------------------------------------------
@@ -2242,15 +2594,13 @@ function checkChatSwitch() {
     tagAllStructuralRegions({ force: true });
     applyPerChatBackground(currentChatName);
     triggerChatEnterAnimation();
-    weatherDrips = [];
-    weatherSplashes = [];
-    weatherRipples = [];
-    surfaceScanDirty = true;
     typingSyncQueued = true;
     pendingAllBubbles = true;
+    syncAtmosphere();
   } else if (!newName && currentChatName && !document.querySelector(SEL.main)) {
     currentChatName = null;
     removeBackgroundOverlay({ destroyVideos: false });
+    chatWeatherEngine?.stop(true);
   }
 }
 
@@ -2341,7 +2691,7 @@ function setupRootLifecycleObserver() {
         syncAtmosphere();
       } else {
         removeBackgroundOverlay({ destroyVideos: false });
-        stopWeatherEngine(true);
+        chatWeatherEngine?.stop(true);
       }
     }
 
@@ -2469,6 +2819,16 @@ async function openChatSettingsModal(chatName) {
 
   const existing = chatSettings[chatName] || {};
   let pendingWp = null;
+  let modalSlides = Array.isArray(existing.wallpaperSlides)
+    ? existing.wallpaperSlides.map((sl) => ({ ...sl }))
+    : [];
+  let modalSlideMode = existing.wallpaperType === 'slideshow';
+  let modalSlideCfg = normalizeSlideshowConfig(existing.wallpaperSlideshow || {});
+  const pendingNewSlideMediaIds = [];
+  const removedSlideMediaIds = [];
+  let modalWeatherMode = existing.weatherEffect && existing.weatherEffect !== 'inherit'
+    ? existing.weatherEffect
+    : 'inherit';
 
   const modal = document.createElement('div');
   modal.id = 'wa-theme-modal';
@@ -2479,7 +2839,10 @@ async function openChatSettingsModal(chatName) {
     overflow-y:auto;padding:20px 12px;
   `;
 
-  const hasExistingWp = Boolean(existing.wallpaperType && (existing.wallpaperMediaId || existing.wallpaperData));
+  const hasExistingWp = Boolean(
+    (existing.wallpaperType === 'slideshow' && modalSlides.length > 0) ||
+    ((existing.wallpaperType === 'image' || existing.wallpaperType === 'video') && (existing.wallpaperMediaId || existing.wallpaperData))
+  );
   const outOverride = Boolean(existing.overrideOutBubble);
   const inOverride = Boolean(existing.overrideInBubble);
   const outColorVal = existing.outBubbleColor || globalSettings.outBubbleColor || '#144d37';
@@ -2490,20 +2853,24 @@ async function openChatSettingsModal(chatName) {
   const inBlurVal = existing.blurInBubble ?? globalSettings.blurInBubble ?? false;
   const tintColorVal = existing.wallpaperTintColor || globalSettings.chatBgTintColor || '#0b141a';
   const tintOpacityVal = existing.wallpaperTintOpacity ?? 0;
+  const fxDensityVal = existing.weatherDensity ?? globalSettings.weatherDensity ?? 45;
+  const fxPileVal = existing.weatherSnowPile ?? globalSettings.weatherSnowPile ?? 65;
+  const fxDripVal = existing.weatherDripRate ?? globalSettings.weatherDripRate ?? 25;
+  const fxBubbleOn = existing.weatherBubbleFX != null ? Boolean(existing.weatherBubbleFX) : (globalSettings.weatherBubbleFX !== false);
 
   modal.innerHTML = `
     <style>
       @keyframes waTIn{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
-      #wa-tm-inner{background:rgba(13,20,28,0.94);backdrop-filter:blur(22px) saturate(1.3);border-radius:16px;padding:18px 20px 18px;width:468px;max-width:94vw;color:#e9edef;border:1px solid rgba(255,255,255,0.12);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 28px 80px rgba(0,0,0,.68);animation:waTIn .18s cubic-bezier(.22,1,.36,1);}
+      #wa-tm-inner{background:rgba(13,20,28,0.95);backdrop-filter:blur(22px) saturate(1.3);border-radius:16px;padding:18px 20px 18px;width:490px;max-width:95vw;max-height:92vh;overflow-y:auto;color:#e9edef;border:1px solid rgba(255,255,255,0.12);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 28px 80px rgba(0,0,0,.68);animation:waTIn .18s cubic-bezier(.22,1,.36,1);}
       #wa-tm-inner button:hover{filter:brightness(1.09);}
-      .wa-tm-section{margin-bottom:13px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:11px;padding:10px 12px;}
-      .wa-tm-stitle{font-size:10.5px;font-weight:700;color:#00d9ab;text-transform:uppercase;letter-spacing:.55px;margin-bottom:7px;}
+      .wa-tm-section{margin-bottom:11px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:11px;padding:10px 12px;}
+      .wa-tm-stitle{font-size:10.5px;font-weight:700;color:#00d9ab;text-transform:uppercase;letter-spacing:.55px;margin-bottom:7px;display:flex;align-items:center;justify-content:space-between;}
       .wa-tm-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;}
       .wa-tm-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;}
       .wa-tm-row:last-child{margin-bottom:0;}
       .wa-tm-row label:not(.wa-tm-toggle){color:#cbd5e1;font-size:11.5px;flex:1;}
-      .wa-tm-range{flex:1;min-width:0;max-width:110px;accent-color:#00d9ab;cursor:pointer;}
-      .wa-tm-rlabel{font-size:10.5px;color:#94a3b8;min-width:30px;text-align:right;flex-shrink:0;}
+      .wa-tm-range{flex:1;min-width:0;max-width:118px;accent-color:#00d9ab;cursor:pointer;}
+      .wa-tm-rlabel{font-size:10.5px;color:#94a3b8;min-width:34px;text-align:right;flex-shrink:0;}
       .wa-tm-hex{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;color:#8fa3b0;flex:1;}
       .wa-tm-swatch{display:flex;align-items:center;gap:6px;margin-bottom:6px;}
       .wa-tm-color{width:28px;height:22px;border-radius:5px;border:1px solid rgba(255,255,255,0.18);background:#1b2833;padding:1px;cursor:pointer;}
@@ -2517,37 +2884,73 @@ async function openChatSettingsModal(chatName) {
       .wa-tm-bghead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:4px;}
       .wa-tm-bglabel{font-size:10.5px;font-weight:700;color:#cbd5e1;letter-spacing:.3px;}
       .wa-tm-fields.is-disabled{opacity:.38;pointer-events:none;}
+      .wa-tm-fx-pills{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:7px;}
+      .wa-tm-fx-pill{padding:5px 4px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:#17232f;color:#cbd5e1;font-size:11px;font-weight:600;cursor:pointer;}
+      .wa-tm-fx-pill.active{background:linear-gradient(135deg,rgba(0,217,171,.2),rgba(56,189,248,.18));border-color:#38bdf8;color:#fff;}
+      .wa-tm-slide-strip{display:flex;gap:5px;overflow-x:auto;padding:4px 0 2px;scrollbar-width:thin;}
+      .wa-tm-slide-item{position:relative;flex:0 0 46px;height:46px;border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:#0c141d;}
+      .wa-tm-slide-item img{width:100%;height:100%;object-fit:cover;display:block;}
+      .wa-tm-slide-del{position:absolute;top:1px;right:1px;width:15px;height:15px;border-radius:50%;border:none;background:rgba(0,0,0,0.72);color:#fff;font-size:9px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+      .wa-tm-btn{flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);background:#17232f;color:#e9edef;cursor:pointer;font-size:11px;font-weight:500;}
+      .wa-tm-btn.is-active{border-color:#00d9ab;background:rgba(0,217,171,0.16);color:#00d9ab;}
     </style>
 
     <div id="wa-tm-inner">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:13px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <div style="display:flex;align-items:center;gap:10px;min-width:0;">
           <div style="width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,rgba(0,217,171,.22),rgba(56,189,248,.2));border:1px solid rgba(56,189,248,.32);display:flex;align-items:center;justify-content:center;font-size:15px;">✨</div>
           <div style="min-width:0;">
             <div style="font-size:15px;font-weight:650;letter-spacing:-0.1px;">Chat Theme</div>
-            <div style="font-size:11.5px;color:#00d9ab;max-width:330px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHTML(chatName)}</div>
+            <div style="font-size:11.5px;color:#00d9ab;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHTML(chatName)}</div>
           </div>
         </div>
         <button id="wa-modal-close" aria-label="Close" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#94a3b8;font-size:14px;cursor:pointer;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">✕</button>
       </div>
 
       <div class="wa-tm-section">
-        <div class="wa-tm-stitle">Wallpaper &amp; Tint</div>
+        <div class="wa-tm-stitle"><span>Wallpaper, Slideshow &amp; Tint</span><span id="wa-modal-slide-count" style="color:#94a3b8;font-weight:500;text-transform:none;"></span></div>
         <div id="wa-modal-preview" style="
-          width:100%;height:108px;border-radius:9px;background:#090e14;border:1px solid rgba(255,255,255,0.08);
+          width:100%;height:96px;border-radius:9px;background:#090e14;border:1px solid rgba(255,255,255,0.08);
           margin-bottom:8px;overflow:hidden;position:relative;
           display:flex;align-items:center;justify-content:center;color:#64748b;font-size:12px;
         ">${hasExistingWp ? 'Loading preview…' : 'Inheriting global wallpaper'}</div>
-        <div style="display:flex;gap:6px;margin-bottom:8px;">
-          <button id="wa-btn-img" style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);
-            background:#17232f;color:#e9edef;cursor:pointer;font-size:11.5px;font-weight:500;">📷 Image</button>
-          <button id="wa-btn-vid" style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);
-            background:#17232f;color:#e9edef;cursor:pointer;font-size:11.5px;font-weight:500;">🎬 Video</button>
+        <div style="display:flex;gap:5px;margin-bottom:8px;">
+          <button id="wa-btn-img" class="wa-tm-btn">📷 Image</button>
+          <button id="wa-btn-vid" class="wa-tm-btn">🎬 Video</button>
+          <button id="wa-btn-slides" class="wa-tm-btn ${modalSlideMode ? 'is-active' : ''}">🎞 Slideshow</button>
           <button id="wa-btn-wp-remove" style="padding:6px 10px;border-radius:7px;display:${hasExistingWp ? 'inline-block' : 'none'};
             border:1px solid rgba(251,113,133,0.4);background:rgba(251,113,133,0.1);color:#fb7185;cursor:pointer;font-size:11.5px;" title="Remove chat wallpaper">✕</button>
         </div>
         <input type="file" id="wa-file-img" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
         <input type="file" id="wa-file-vid" accept="video/mp4,video/webm" style="display:none">
+        <input type="file" id="wa-file-slides" accept="image/jpeg,image/png,image/gif,image/webp" multiple style="display:none">
+        <input type="file" id="wa-file-folder" webkitdirectory directory multiple style="display:none">
+
+        <div id="wa-modal-slide-panel" style="display:${modalSlideMode ? 'block' : 'none'};background:rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.07);border-radius:8px;padding:8px;margin-bottom:8px;">
+          <div style="display:flex;gap:5px;margin-bottom:7px;">
+            <button id="wa-slide-add-imgs" class="wa-tm-btn">➕ Images (max ${WA_SLIDESHOW_MAX_IMAGES})</button>
+            <button id="wa-slide-add-folder" class="wa-tm-btn">📁 Folder</button>
+            <button id="wa-slide-clear" style="padding:5px 8px;border-radius:7px;border:1px solid rgba(251,113,133,0.35);background:rgba(251,113,133,0.08);color:#fb7185;font-size:11px;cursor:pointer;">Clear</button>
+          </div>
+          <div class="wa-tm-row">
+            <label>Interval</label>
+            <input type="range" id="wa-slide-interval" min="3" max="300" value="${modalSlideCfg.intervalSec}" class="wa-tm-range">
+            <span class="wa-tm-rlabel" id="wa-slide-interval-val">${modalSlideCfg.intervalSec}s</span>
+          </div>
+          <div class="wa-tm-row">
+            <label>Fade</label>
+            <input type="range" id="wa-slide-fade" min="300" max="3000" step="100" value="${modalSlideCfg.transitionMs}" class="wa-tm-range">
+            <span class="wa-tm-rlabel" id="wa-slide-fade-val">${(modalSlideCfg.transitionMs / 1000).toFixed(1)}s</span>
+          </div>
+          <div class="wa-tm-row">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" id="wa-slide-shuffle" ${modalSlideCfg.order === 'shuffle' ? 'checked' : ''} style="accent-color:#00d9ab;">
+              Shuffle order
+            </label>
+            <span id="wa-slide-status" style="font-size:10.5px;color:#94a3b8;">${modalSlides.length}/${WA_SLIDESHOW_MAX_IMAGES} images</span>
+          </div>
+          <div id="wa-modal-slide-strip" class="wa-tm-slide-strip"></div>
+        </div>
 
         <div class="wa-tm-row">
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
@@ -2558,6 +2961,40 @@ async function openChatSettingsModal(chatName) {
             <input type="color" id="wa-opt-tint-color" class="wa-tm-color" value="${tintColorVal}">
             <input type="range" id="wa-opt-tint-opacity" min="0" max="85" value="${tintOpacityVal}" class="wa-tm-range">
             <span class="wa-tm-rlabel" id="wa-opt-tint-opacity-val">${tintOpacityVal}%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="wa-tm-section">
+        <div class="wa-tm-stitle">Weather FX Override</div>
+        <div class="wa-tm-fx-pills" id="wa-modal-fx-pills">
+          <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'inherit' ? 'active' : ''}" data-mfx="inherit">Inherit</button>
+          <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'off' ? 'active' : ''}" data-mfx="off">Off</button>
+          <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'snow' ? 'active' : ''}" data-mfx="snow">❄️ Snow</button>
+          <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'rain' ? 'active' : ''}" data-mfx="rain">🌧️ Rain</button>
+        </div>
+        <div id="wa-modal-fx-extra" style="display:${modalWeatherMode === 'snow' || modalWeatherMode === 'rain' ? 'block' : 'none'};">
+          <div class="wa-tm-row">
+            <label>Intensity</label>
+            <input type="range" id="wa-fx-density" min="10" max="100" value="${fxDensityVal}" class="wa-tm-range">
+            <span class="wa-tm-rlabel" id="wa-fx-density-val">${fxDensityVal}%</span>
+          </div>
+          <div class="wa-tm-row">
+            <label>Snow pile</label>
+            <input type="range" id="wa-fx-pile" min="10" max="100" value="${fxPileVal}" class="wa-tm-range">
+            <span class="wa-tm-rlabel" id="wa-fx-pile-val">${fxPileVal}%</span>
+          </div>
+          <div class="wa-tm-row">
+            <label>Drip rate</label>
+            <input type="range" id="wa-fx-drip" min="0" max="100" value="${fxDripVal}" class="wa-tm-range">
+            <span class="wa-tm-rlabel" id="wa-fx-drip-val">${fxDripVal}%</span>
+          </div>
+          <div class="wa-tm-row">
+            <label>Bubble &amp; typing box caps</label>
+            <label class="wa-tm-toggle">
+              <input type="checkbox" id="wa-fx-bubble" ${fxBubbleOn ? 'checked' : ''}>
+              <span class="wa-tm-slider"></span>
+            </label>
           </div>
         </div>
       </div>
@@ -2630,11 +3067,15 @@ async function openChatSettingsModal(chatName) {
 
   document.body.appendChild(modal);
 
-  function closeModal() {
+  let savedModal = false;
+  async function closeModal() {
     document.removeEventListener('keydown', onKeyDown);
     const prevVid = modal.querySelector('#wa-modal-preview video');
     if (prevVid) disposeVideoElement(prevVid);
     urlManager.revokeSlot('modal');
+    if (!savedModal && pendingNewSlideMediaIds.length) {
+      await deleteMediaKeys(pendingNewSlideMediaIds).catch(() => {});
+    }
     modal.remove();
   }
 
@@ -2646,12 +3087,35 @@ async function openChatSettingsModal(chatName) {
   document.getElementById('wa-modal-close').addEventListener('click', closeModal);
   modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 
+  const slidePanel = document.getElementById('wa-modal-slide-panel');
+  const slideStrip = document.getElementById('wa-modal-slide-strip');
+  const slideStatus = document.getElementById('wa-slide-status');
+  const slideCountHead = document.getElementById('wa-modal-slide-count');
+  const slidesModeBtn = document.getElementById('wa-btn-slides');
+  const removeBtn = document.getElementById('wa-btn-wp-remove');
+
   const renderModalPreview = (type, srcUrl) => {
     const el = document.getElementById('wa-modal-preview');
     if (!el) return;
     const oldV = el.querySelector('video');
     if (oldV) disposeVideoElement(oldV);
     el.innerHTML = '';
+    if (type === 'slideshow') {
+      if (!modalSlides.length) {
+        el.textContent = 'Add images or select a folder below';
+        return;
+      }
+      const firstThumb = modalSlides[0].thumb;
+      if (firstThumb) {
+        const img = document.createElement('img');
+        img.src = firstThumb;
+        img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+        el.appendChild(img);
+      } else {
+        el.textContent = `Slideshow (${modalSlides.length} images)`;
+      }
+      return;
+    }
     if (!type || !srcUrl) {
       el.textContent = 'Inheriting global wallpaper';
       return;
@@ -2673,7 +3137,41 @@ async function openChatSettingsModal(chatName) {
     }
   };
 
-  if (hasExistingWp) {
+  const renderModalSlides = () => {
+    if (slideStatus) slideStatus.textContent = `${modalSlides.length}/${WA_SLIDESHOW_MAX_IMAGES} images`;
+    if (slideCountHead) slideCountHead.textContent = modalSlideMode ? `${modalSlides.length} slides` : '';
+    if (!slideStrip) return;
+    slideStrip.innerHTML = '';
+    modalSlides.forEach((sl, idx) => {
+      const cell = document.createElement('div');
+      cell.className = 'wa-tm-slide-item';
+      if (sl.thumb) {
+        const img = document.createElement('img');
+        img.src = sl.thumb;
+        img.title = sl.name || `Slide ${idx + 1}`;
+        cell.appendChild(img);
+      }
+      const del = document.createElement('button');
+      del.className = 'wa-tm-slide-del';
+      del.textContent = '✕';
+      del.addEventListener('click', () => {
+        const [removed] = modalSlides.splice(idx, 1);
+        if (removed?.mediaId) removedSlideMediaIds.push(removed.mediaId);
+        renderModalSlides();
+        renderModalPreview('slideshow', null);
+      });
+      cell.appendChild(del);
+      slideStrip.appendChild(cell);
+    });
+    if (modalSlideMode) {
+      removeBtn.style.display = modalSlides.length ? 'inline-block' : 'none';
+    }
+  };
+
+  if (modalSlideMode) {
+    renderModalPreview('slideshow', null);
+    renderModalSlides();
+  } else if (hasExistingWp) {
     urlManager.resolveUrl('modal', {
       mediaId: existing.wallpaperMediaId,
       data: existing.wallpaperData,
@@ -2685,10 +3183,61 @@ async function openChatSettingsModal(chatName) {
 
   const fileImg = document.getElementById('wa-file-img');
   const fileVid = document.getElementById('wa-file-vid');
-  const removeBtn = document.getElementById('wa-btn-wp-remove');
+  const fileSlides = document.getElementById('wa-file-slides');
+  const fileFolder = document.getElementById('wa-file-folder');
 
   document.getElementById('wa-btn-img').addEventListener('click', () => fileImg.click());
   document.getElementById('wa-btn-vid').addEventListener('click', () => fileVid.click());
+  slidesModeBtn.addEventListener('click', () => {
+    modalSlideMode = true;
+    slidesModeBtn.classList.add('is-active');
+    slidePanel.style.display = 'block';
+    renderModalSlides();
+    renderModalPreview('slideshow', null);
+  });
+  document.getElementById('wa-slide-add-imgs').addEventListener('click', () => fileSlides.click());
+  document.getElementById('wa-slide-add-folder').addEventListener('click', () => fileFolder.click());
+  document.getElementById('wa-slide-clear').addEventListener('click', () => {
+    for (const sl of modalSlides) if (sl.mediaId) removedSlideMediaIds.push(sl.mediaId);
+    modalSlides = [];
+    renderModalSlides();
+    renderModalPreview('slideshow', null);
+  });
+
+  async function handleModalSlideBatch(files) {
+    if (!files || !files.length) return;
+    if (slideStatus) slideStatus.textContent = 'Optimizing…';
+    try {
+      const res = await processSlideshowBatch(files, {
+        scope: 'cslide',
+        existingCount: modalSlides.length,
+        onProgress: (cur, total) => {
+          if (slideStatus) slideStatus.textContent = `Optimizing ${cur}/${total}…`;
+        },
+        saveToStorage: true,
+      });
+      for (const sl of res.slides) {
+        pendingNewSlideMediaIds.push(sl.mediaId);
+        modalSlides.push(sl);
+      }
+      modalSlideMode = true;
+      slidesModeBtn.classList.add('is-active');
+      slidePanel.style.display = 'block';
+      pendingWp = null;
+      renderModalSlides();
+      renderModalPreview('slideshow', null);
+      if (res.skippedLimit > 0) {
+        showToast(`Added ${res.slides.length} (capped at ${WA_SLIDESHOW_MAX_IMAGES})`, 'success');
+      }
+    } catch (e) {
+      error('Slideshow import failed:', e);
+      showToast('Failed to import slideshow images.', 'error');
+      renderModalSlides();
+    }
+  }
+
+  fileSlides.addEventListener('change', (e) => { handleModalSlideBatch(e.target.files); e.target.value = ''; });
+  fileFolder.addEventListener('change', (e) => { handleModalSlideBatch(e.target.files); e.target.value = ''; });
 
   async function handleModalUpload(file, kind) {
     if (!file) return;
@@ -2697,6 +3246,9 @@ async function openChatSettingsModal(chatName) {
     try {
       const processed = await processWallpaperFile(file, kind);
       pendingWp = processed;
+      modalSlideMode = false;
+      slidesModeBtn.classList.remove('is-active');
+      slidePanel.style.display = 'none';
       const previewUrl = await urlManager.resolveUrl('modal', { data: processed.dataUrl, type: kind });
       if (modal.isConnected && previewUrl) {
         renderModalPreview(kind, previewUrl);
@@ -2714,27 +3266,38 @@ async function openChatSettingsModal(chatName) {
 
   removeBtn.addEventListener('click', () => {
     pendingWp = { type: '__removed__' };
+    modalSlideMode = false;
+    slidesModeBtn.classList.remove('is-active');
+    slidePanel.style.display = 'none';
+    for (const sl of modalSlides) if (sl.mediaId) removedSlideMediaIds.push(sl.mediaId);
+    modalSlides = [];
     urlManager.revokeSlot('modal');
     renderModalPreview(null, null);
     removeBtn.style.display = 'none';
   });
 
-  const tintOpacityInput = document.getElementById('wa-opt-tint-opacity');
-  const tintOpacityLabel = document.getElementById('wa-opt-tint-opacity-val');
-  tintOpacityInput.addEventListener('input', () => {
-    tintOpacityLabel.textContent = `${tintOpacityInput.value}%`;
-  });
+  // Slideshow & FX slider bindings
+  const bindRange = (id, labelId, fmt) => {
+    const inp = document.getElementById(id);
+    const lbl = document.getElementById(labelId);
+    if (inp && lbl) inp.addEventListener('input', () => { lbl.textContent = fmt(inp.value); });
+  };
+  bindRange('wa-slide-interval', 'wa-slide-interval-val', (v) => `${v}s`);
+  bindRange('wa-slide-fade', 'wa-slide-fade-val', (v) => `${(Number(v) / 1000).toFixed(1)}s`);
+  bindRange('wa-opt-tint-opacity', 'wa-opt-tint-opacity-val', (v) => `${v}%`);
+  bindRange('wa-opt-out-opacity', 'wa-opt-out-opacity-val', (v) => `${v}%`);
+  bindRange('wa-opt-in-opacity', 'wa-opt-in-opacity-val', (v) => `${v}%`);
+  bindRange('wa-fx-density', 'wa-fx-density-val', (v) => `${v}%`);
+  bindRange('wa-fx-pile', 'wa-fx-pile-val', (v) => `${v}%`);
+  bindRange('wa-fx-drip', 'wa-fx-drip-val', (v) => `${v}%`);
 
-  const outOpacityInput = document.getElementById('wa-opt-out-opacity');
-  const outOpacityLabel = document.getElementById('wa-opt-out-opacity-val');
-  outOpacityInput.addEventListener('input', () => {
-    outOpacityLabel.textContent = `${outOpacityInput.value}%`;
-  });
-
-  const inOpacityInput = document.getElementById('wa-opt-in-opacity');
-  const inOpacityLabel = document.getElementById('wa-opt-in-opacity-val');
-  inOpacityInput.addEventListener('input', () => {
-    inOpacityLabel.textContent = `${inOpacityInput.value}%`;
+  const fxExtra = document.getElementById('wa-modal-fx-extra');
+  document.querySelectorAll('#wa-modal-fx-pills .wa-tm-fx-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      modalWeatherMode = btn.dataset.mfx || 'inherit';
+      document.querySelectorAll('#wa-modal-fx-pills .wa-tm-fx-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      if (fxExtra) fxExtra.style.display = (modalWeatherMode === 'snow' || modalWeatherMode === 'rain') ? 'block' : 'none';
+    });
   });
 
   const outColorInput = document.getElementById('wa-opt-out-color');
@@ -2766,42 +3329,81 @@ async function openChatSettingsModal(chatName) {
       delete next.wallpaperData;
 
       const oldMediaId = existing.wallpaperMediaId || null;
+      const oldSlideIds = Array.isArray(existing.wallpaperSlides)
+        ? existing.wallpaperSlides.map((s) => s?.mediaId).filter(Boolean)
+        : [];
 
       if (pendingWp?.type === '__removed__') {
         next.wallpaperType = null;
         next.wallpaperMediaId = null;
         next.wallpaperThumb = null;
+        next.wallpaperSlides = [];
+        next.wallpaperSlideshow = null;
         next.wallpaperBlur = false;
+      } else if (modalSlideMode && modalSlides.length > 0) {
+        next.wallpaperType = 'slideshow';
+        next.wallpaperMediaId = null;
+        next.wallpaperThumb = modalSlides[0]?.thumb || null;
+        next.wallpaperSlides = modalSlides.map((s) => ({ mediaId: s.mediaId, thumb: s.thumb || null, name: s.name || '' }));
+        next.wallpaperSlideshow = normalizeSlideshowConfig({
+          intervalSec: parseInt(document.getElementById('wa-slide-interval').value, 10) || 15,
+          transitionMs: parseInt(document.getElementById('wa-slide-fade').value, 10) || 1200,
+          order: document.getElementById('wa-slide-shuffle').checked ? 'shuffle' : 'sequential',
+        });
+        next.wallpaperBlur = document.getElementById('wa-opt-blur').checked;
       } else if (pendingWp?.dataUrl) {
         const newMediaId = generateMediaId('chat');
         await saveMediaPayload(newMediaId, pendingWp);
         next.wallpaperType = pendingWp.type;
         next.wallpaperMediaId = newMediaId;
         next.wallpaperThumb = pendingWp.thumbDataUrl || null;
+        next.wallpaperSlides = [];
+        next.wallpaperSlideshow = null;
         next.wallpaperBlur = document.getElementById('wa-opt-blur').checked;
       } else if (next.wallpaperMediaId) {
         next.wallpaperBlur = document.getElementById('wa-opt-blur').checked;
+      } else if (modalSlideMode && modalSlides.length === 0) {
+        next.wallpaperType = null;
+        next.wallpaperMediaId = null;
+        next.wallpaperSlides = [];
+        next.wallpaperSlideshow = null;
       }
 
       next.wallpaperTintColor = document.getElementById('wa-opt-tint-color').value;
       next.wallpaperTintOpacity = parseInt(document.getElementById('wa-opt-tint-opacity').value, 10) || 0;
 
+      next.weatherEffect = modalWeatherMode;
+      if (modalWeatherMode === 'snow' || modalWeatherMode === 'rain') {
+        next.weatherDensity = parseInt(document.getElementById('wa-fx-density').value, 10);
+        next.weatherSnowPile = parseInt(document.getElementById('wa-fx-pile').value, 10);
+        next.weatherDripRate = parseInt(document.getElementById('wa-fx-drip').value, 10);
+        next.weatherBubbleFX = document.getElementById('wa-fx-bubble').checked;
+      } else {
+        next.weatherDensity = null;
+        next.weatherSnowPile = null;
+        next.weatherDripRate = null;
+        next.weatherBubbleFX = null;
+      }
+
       next.overrideOutBubble = outOverrideChk.checked;
       next.outBubbleColor = document.getElementById('wa-opt-out-color').value;
-      next.outBubbleOpacity = parseInt(outOpacityInput.value, 10);
+      next.outBubbleOpacity = parseInt(document.getElementById('wa-opt-out-opacity').value, 10);
       next.blurOutBubble = document.getElementById('wa-opt-out-blur').checked;
 
       next.overrideInBubble = inOverrideChk.checked;
       next.inBubbleColor = document.getElementById('wa-opt-in-color').value;
-      next.inBubbleOpacity = parseInt(inOpacityInput.value, 10);
+      next.inBubbleOpacity = parseInt(document.getElementById('wa-opt-in-opacity').value, 10);
       next.blurInBubble = document.getElementById('wa-opt-in-blur').checked;
 
       const hasAnySetting =
         Boolean(next.wallpaperMediaId) ||
+        (next.wallpaperType === 'slideshow' && next.wallpaperSlides?.length > 0) ||
+        (next.weatherEffect && next.weatherEffect !== 'inherit') ||
         next.overrideOutBubble ||
         next.overrideInBubble ||
         next.wallpaperTintOpacity > 0;
 
+      savedModal = true;
       if (hasAnySetting) {
         await persistChatSettings(chatName, next);
         if (next.wallpaperType === 'video' && next.wallpaperMediaId) {
@@ -2811,18 +3413,19 @@ async function openChatSettingsModal(chatName) {
         await deleteChatSettings(chatName);
       }
 
-      if (oldMediaId && oldMediaId !== next.wallpaperMediaId) {
-        const refs = collectReferencedMediaIds(globalSettings, chatSettings);
-        if (!refs.has(oldMediaId)) {
-          disposePooledVideo(oldMediaId);
-          urlManager.invalidateKey(oldMediaId);
-          await deleteMediaKeys([oldMediaId]);
-        }
+      const refs = collectReferencedMediaIds(globalSettings, chatSettings);
+      const cleanupIds = [...oldSlideIds, ...removedSlideMediaIds, ...(oldMediaId ? [oldMediaId] : [])]
+        .filter((id) => id && !refs.has(id));
+      for (const id of cleanupIds) {
+        disposePooledVideo(id);
+        urlManager.invalidateKey(id);
       }
+      if (cleanupIds.length) await deleteMediaKeys(cleanupIds);
 
       await applyPerChatBackground(chatName);
       pendingAllBubbles = true;
       flushRenderQueue();
+      syncAtmosphere();
       showToast('Chat theme saved!', 'success');
       closeModal();
     } catch (e) {
@@ -2834,10 +3437,12 @@ async function openChatSettingsModal(chatName) {
   });
 
   document.getElementById('wa-delete-chat').addEventListener('click', async () => {
+    savedModal = true;
     await deleteChatSettings(chatName);
     await applyPerChatBackground(chatName);
     pendingAllBubbles = true;
     flushRenderQueue();
+    syncAtmosphere();
     showToast('Chat reset to global theme!', 'success');
     closeModal();
   });
@@ -2858,30 +3463,55 @@ function showToast(text, type) {
 }
 
 // ---------------------------------------------------------------------------
-// ATMOSPHERE ENGINE v2 (BOKEH SPRITE, PATH2D CACHE, PARALLAX RAIN,
-// SCROLL-ANCHORED TEARDROP DRIPS, RIPPLES & SEND-PULSE SNOW PUFF)
+// ATMOSPHERE ENGINE v3 (SCROLL-LOCKED DOM CAPS + DUAL CHAT & SIDEBAR CANVAS)
+// Bubble & card snow caps + rain rim sheens + hanging drips live inside the
+// scrolling DOM element so Chrome's GPU compositor moves them at 120Hz with
+// ZERO teleporting or lag during scrolling!
 // ---------------------------------------------------------------------------
-function shouldWeatherAnimate() {
-  if (!globalSettings.enabled || globalSettings.performanceMode) return false;
-  const fx = globalSettings.weatherEffect || 'off';
-  if (fx !== 'snow' && fx !== 'rain') return false;
+function resolvedChatWeather(chatName) {
+  if (!globalSettings.enabled || globalSettings.performanceMode) {
+    return { effect: 'off', density: 45, snowPile: 65, dripRate: 25, bubbleFX: false };
+  }
+  const cs = chatName ? chatSettings[chatName] : null;
+  const overrideFx = cs?.weatherEffect;
+  const effect = overrideFx && overrideFx !== 'inherit'
+    ? overrideFx
+    : (globalSettings.weatherEffect || 'off');
+  if (effect !== 'snow' && effect !== 'rain') {
+    return { effect: 'off', density: 45, snowPile: 65, dripRate: 25, bubbleFX: false };
+  }
+  return {
+    effect,
+    density: clamp(cs?.weatherDensity ?? globalSettings.weatherDensity ?? 45, 10, 100),
+    snowPile: clamp(cs?.weatherSnowPile ?? globalSettings.weatherSnowPile ?? 65, 10, 100),
+    dripRate: clamp(cs?.weatherDripRate ?? globalSettings.weatherDripRate ?? 25, 0, 100),
+    bubbleFX: cs?.weatherBubbleFX != null ? Boolean(cs.weatherBubbleFX) : (globalSettings.weatherBubbleFX !== false),
+  };
+}
+
+function resolvedSidebarWeather() {
+  if (!globalSettings.enabled || globalSettings.performanceMode) {
+    return { effect: 'off', density: 35, snowPile: 55, dripRate: 18, bubbleFX: false };
+  }
+  const mode = globalSettings.sidebarWeatherEffect || 'inherit';
+  const effect = mode === 'inherit' ? (globalSettings.weatherEffect || 'off') : mode;
+  if (effect !== 'snow' && effect !== 'rain') {
+    return { effect: 'off', density: 35, snowPile: 55, dripRate: 18, bubbleFX: false };
+  }
+  return {
+    effect,
+    density: clamp(globalSettings.sidebarWeatherDensity ?? 35, 10, 100),
+    snowPile: clamp(globalSettings.weatherSnowPile ?? 65, 10, 100) * 0.78,
+    dripRate: Math.round(clamp(globalSettings.weatherDripRate ?? 25, 0, 100) * 0.65),
+    bubbleFX: globalSettings.sidebarWeatherCards !== false,
+  };
+}
+
+function shouldWeatherAnimateFor(cfg) {
+  if (!cfg || (cfg.effect !== 'snow' && cfg.effect !== 'rain')) return false;
   if (document.hidden) return false;
   if (globalSettings.pauseVideoWhenUnfocused && !document.hasFocus()) return false;
   return true;
-}
-
-function getWeatherDiagnostic() {
-  return {
-    effect: globalSettings.enabled && !globalSettings.performanceMode ? (globalSettings.weatherEffect || 'off') : 'off',
-    canvasPresent: Boolean(weatherCanvas && weatherCanvas.isConnected),
-    running: Boolean(weatherRaf !== null),
-    particles: weatherParticles.length,
-    activeDrips: weatherDrips.length,
-    ripples: weatherRipples.length,
-    trackedSurfaces: weatherSurfaces.length,
-    cachedPaths: weatherCachedPaths,
-    avgFrameMs: Number(weatherAvgFrameMs.toFixed(2)),
-  };
 }
 
 function getSnowSprite() {
@@ -2903,335 +3533,133 @@ function getSnowSprite() {
 }
 
 function getSurfaceMeta(el) {
-  if (!el) return { seed: 1.73, pile: 0.72, wet: 0.55, radius: null, snowPath: null, rimPath: null, snowGrad: null, pathKey: '' };
+  if (!el) return { seed: 1.73, pile: 0.74, wet: 0.6, radius: null, capKey: '' };
   let meta = bubbleWeatherMeta.get(el);
   if (!meta) {
     meta = {
       seed: ((nextBubbleSeed++ * 2.6180339) % 10) + 0.37,
-      pile: 0.64 + ((nextBubbleSeed * 0.19) % 0.24),
-      wet: 0.5,
+      pile: 0.68 + ((nextBubbleSeed * 0.19) % 0.24),
+      wet: 0.55,
       radius: null,
-      snowPath: null,
-      rimPath: null,
-      snowGrad: null,
-      pathKey: '',
+      capKey: '',
     };
     bubbleWeatherMeta.set(el, meta);
   }
   return meta;
 }
 
-function puffWeatherFromComposeBox() {
-  if (!shouldWeatherAnimate() || globalSettings.weatherBubbleFX === false) return;
-  const composeSurf = weatherSurfaces.find((s) => s.isCompose);
-  if (!composeSurf) return;
-  const fx = globalSettings.weatherEffect;
-  const count = fx === 'snow' ? 11 : 6;
-  for (let i = 0; i < count && weatherSplashes.length < 48; i++) {
-    const x = composeSurf.left + 16 + Math.random() * Math.max(20, composeSurf.width - 32);
-    weatherSplashes.push({
-      fx,
-      x,
-      y: composeSurf.top - 1,
-      vx: -34 + Math.random() * 68,
-      vy: -(32 + Math.random() * 52),
-      r: fx === 'snow' ? 1.2 + Math.random() * 1.1 : 1.0,
-      life: 0.42 + Math.random() * 0.24,
-      maxLife: 0.66,
-    });
-  }
-  if (fx === 'snow' && composeSurf.meta) {
-    composeSurf.meta.pile = Math.max(0.45, composeSurf.meta.pile - 0.08);
-    composeSurf.meta.pathKey = '';
-  }
-}
-
-function rebuildWeatherSurfaces() {
-  surfaceScanDirty = false;
-  lastSurfaceScanMs = performance.now();
-  const mainEl = document.querySelector(SEL.main);
-  if (!mainEl) {
-    weatherSurfaces = [];
-    return;
-  }
-
-  const mainRect = mainEl.getBoundingClientRect();
-  if (mainRect.width <= 0 || mainRect.height <= 0) {
-    weatherSurfaces = [];
-    return;
-  }
-
-  const headerEl = document.querySelector(SEL.header);
-  const panelEl = document.querySelector(SEL.chatPanel);
-  const headerBottom = headerEl ? Math.max(0, headerEl.getBoundingClientRect().bottom - mainRect.top) : 59;
-  const panelRect = panelEl?.getBoundingClientRect();
-  const panelBottom = panelRect ? Math.min(mainRect.height, panelRect.bottom - mainRect.top) : mainRect.height - 62;
-
-  const next = [];
-  const composeEl = (composeBoxEl && composeBoxEl.isConnected ? composeBoxEl : null) || document.querySelector(SEL.composeBox);
-  if (composeEl) {
-    const cr = composeEl.getBoundingClientRect();
-    if (cr.width >= 60 && cr.height >= 24) {
-      const meta = getSurfaceMeta(composeEl);
-      if (meta.radius == null) {
-        const parsed = parseFloat(getComputedStyle(composeEl).borderTopLeftRadius);
-        meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, cr.height * 0.5) : Math.min(24, cr.height * 0.48);
-      }
-      next.push({
-        el: composeEl,
-        isCompose: true,
-        isOut: false,
-        left: cr.left - mainRect.left,
-        top: cr.top - mainRect.top,
-        right: cr.right - mainRect.left,
-        bottom: cr.bottom - mainRect.top,
-        width: cr.width,
-        height: cr.height,
-        radius: meta.radius,
-        headerBottom,
-        panelBottom,
-        meta,
-      });
-    }
-  }
-
-  if (globalSettings.weatherBubbleFX !== false) {
-    const seen = new Set();
-    mainEl.querySelectorAll('[data-wa-theme-bg="1"]').forEach((bgEl) => {
-      if (seen.has(bgEl) || !bgEl.isConnected) return;
-      seen.add(bgEl);
-      const r = bgEl.getBoundingClientRect();
-      if (r.width < 32 || r.height < 20) return;
-      const top = r.top - mainRect.top;
-      const bottom = r.bottom - mainRect.top;
-      if (bottom < headerBottom + 4 || top > panelBottom - 4) return;
-      const meta = getSurfaceMeta(bgEl);
-      if (meta.radius == null) {
-        const parsed = parseFloat(getComputedStyle(bgEl).borderTopLeftRadius);
-        meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, r.height * 0.48) : (globalSettings.zenUiMode ? 16 : 9);
-      }
-      next.push({
-        el: bgEl,
-        isCompose: false,
-        isOut: Boolean(bgEl.closest('.message-out')),
-        left: r.left - mainRect.left,
-        top,
-        right: r.right - mainRect.left,
-        bottom,
-        width: r.width,
-        height: r.height,
-        radius: meta.radius,
-        headerBottom,
-        panelBottom,
-        meta,
-      });
-    });
-  }
-
-  weatherSurfaces = next;
-}
-
-function syncWeatherCanvasSize() {
-  if (!weatherCanvas || !weatherCanvas.isConnected) return false;
-  if (weatherNeedsResize || weatherWidth <= 0 || weatherHeight <= 0) {
-    const mainEl = weatherCanvas.parentElement;
-    if (!mainEl) return false;
-    weatherWidth = Math.max(1, Math.floor(mainEl.clientWidth));
-    weatherHeight = Math.max(1, Math.floor(mainEl.clientHeight));
-    weatherDpr = Math.min(window.devicePixelRatio || 1, 2);
-    weatherCanvas.width = Math.floor(weatherWidth * weatherDpr);
-    weatherCanvas.height = Math.floor(weatherHeight * weatherDpr);
-    weatherCtx = weatherCanvas.getContext('2d');
-    if (weatherCtx) weatherCtx.setTransform(weatherDpr, 0, 0, weatherDpr, 0, 0);
-    weatherNeedsResize = false;
-    surfaceScanDirty = true;
-  }
-  return { w: weatherWidth, h: weatherHeight };
-}
-
-function spawnParticle(fx, w, h, randomY) {
-  if (fx === 'snow') {
-    const layer = Math.random(); // 0 = far/tiny, 1 = close/soft bokeh
-    const r = 1.4 + layer * 3.1;
-    return {
-      x: Math.random() * w,
-      y: randomY ? Math.random() * h : -8 - Math.random() * 28,
-      vx: -5 + Math.random() * 10,
-      vy: 18 + layer * 36 + Math.random() * 8,
-      r,
-      alpha: 0.34 + layer * 0.56,
-      phase: Math.random() * Math.PI * 2,
-      freq: 0.7 + Math.random() * 1.15,
-      amp: 6 + layer * 14,
-    };
-  }
-  // 2-layer parallax rain: distant subtle drizzle + crisp foreground slanted drops
-  const depth = Math.random(); // < 0.5 far, >= 0.5 near
-  const bucket = depth < 0.35 ? 0 : depth < 0.75 ? 1 : 2;
-  const speed = 360 + depth * 320;
-  return {
-    x: Math.random() * (w + 110),
-    y: randomY ? Math.random() * h : -28 - Math.random() * 90,
-    vx: -52 - depth * 34,
-    vy: speed,
-    len: 10 + depth * 18,
-    bucket,
-  };
-}
-
-function reconcileWeatherParticleCount(fx, w, h) {
-  const density = clamp(globalSettings.weatherDensity ?? 45, 5, 100);
-  const target = fx === 'snow'
-    ? Math.round(18 + (density / 100) * 82)
-    : Math.round(28 + (density / 100) * 104);
-
-  if (weatherEffectActive !== fx) {
-    weatherEffectActive = fx;
-    weatherParticles = [];
-    weatherDrips = [];
-    weatherSplashes = [];
-    weatherRipples = [];
-  }
-  while (weatherParticles.length < target) {
-    weatherParticles.push(spawnParticle(fx, w, h, true));
-  }
-  if (weatherParticles.length > target) {
-    weatherParticles.length = target;
-  }
-}
-
 function exactCornerDrop(x, left, right, radius) {
   const r = Math.min(radius, (right - left) * 0.5);
   if (r <= 1) return 0;
   const dxLeft = x - (left + r);
-  if (dxLeft < 0) {
-    const inside = Math.max(0, r * r - dxLeft * dxLeft);
-    return r - Math.sqrt(inside);
-  }
+  if (dxLeft < 0) return r - Math.sqrt(Math.max(0, r * r - dxLeft * dxLeft));
   const dxRight = x - (right - r);
-  if (dxRight > 0) {
-    const inside = Math.max(0, r * r - dxRight * dxRight);
-    return r - Math.sqrt(inside);
-  }
+  if (dxRight > 0) return r - Math.sqrt(Math.max(0, r * r - dxRight * dxRight));
   return 0;
 }
 
-function getOrBuildSnowGeometry(ctx, surf, maxThickness) {
-  const meta = surf.meta;
-  const pileBucket = Math.round(clamp(meta.pile ?? 0.72, 0.25, 1) * 12);
-  const topR = Math.round(surf.top);
-  const leftR = Math.round(surf.left);
-  const widthR = Math.round(surf.width);
-  const key = `${leftR}|${topR}|${widthR}|${Math.round(surf.radius)}|${pileBucket}|${maxThickness.toFixed(1)}`;
-
-  if (meta.pathKey === key && meta.snowPath && meta.rimPath && meta.snowGrad) {
-    return { snowPath: meta.snowPath, rimPath: meta.rimPath, snowGrad: meta.snowGrad, cached: true };
-  }
-
-  const r = Math.min(surf.radius, surf.width * 0.45);
+function buildSnowSvgMarkup(width, radius, seed, maxThickness, gradId) {
+  const safeW = Math.max(40, Math.round(width));
+  const r = Math.min(radius, safeW * 0.42);
   const inset = Math.min(r * 0.16, 3);
-  const xStart = surf.left + inset;
-  const xEnd = surf.right - inset;
+  const xStart = inset;
+  const xEnd = safeW - inset;
   const span = xEnd - xStart;
-  if (span < 16) return null;
-
-  const pileHeight = maxThickness * (0.50 + 0.50 * (pileBucket / 12));
-  const step = Math.max(4, Math.min(7, span / 28));
-  const seed = meta.seed || 1.7;
+  const svgH = 12;
+  const baseLine = svgH - 2;
+  const step = Math.max(5, Math.min(9, span / 24));
   const pts = [];
 
   for (let x = xStart; x <= xEnd + 0.5; x += step) {
     const cx = Math.min(x, xEnd);
     const u = (cx - xStart) / span;
-    const cornerDrop = exactCornerDrop(cx, surf.left, surf.right, r);
-    const taper = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.42);
-    const lumps = 0.60
-      + 0.22 * Math.sin(cx * 0.048 + seed * 3.1)
-      + 0.15 * Math.cos(cx * 0.118 - seed * 5.3)
+    const cornerDrop = exactCornerDrop(cx, 0, safeW, r) * 0.65;
+    const taper = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.40);
+    const lumps = 0.62
+      + 0.22 * Math.sin(cx * 0.052 + seed * 3.1)
+      + 0.14 * Math.cos(cx * 0.125 - seed * 5.3)
       + 0.08 * Math.sin(cx * 0.24 + seed * 1.9);
-    const h = pileHeight * taper * Math.max(0.18, lumps);
-    const baseY = surf.top + cornerDrop + 0.5;
-    pts.push({ x: cx, baseY, crestY: baseY - h });
+    const h = Math.min(svgH - 2, maxThickness * taper * Math.max(0.2, lumps));
+    pts.push({ x: cx, baseY: baseLine + cornerDrop, crestY: Math.max(0.6, baseLine - h + cornerDrop * 0.4) });
   }
-  if (pts.length < 2) return null;
+  if (pts.length < 2) return '';
 
-  const snowPath = new Path2D();
-  snowPath.moveTo(pts[0].x, pts[0].baseY);
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].baseY.toFixed(1)}`;
+  let rimD = d;
   for (let i = 1; i < pts.length; i++) {
     const prev = pts[i - 1];
     const cur = pts[i];
-    const mx = (prev.x + cur.x) * 0.5;
-    const my = (prev.crestY + cur.crestY) * 0.5;
-    snowPath.quadraticCurveTo(prev.x, prev.crestY, mx, my);
+    const mx = ((prev.x + cur.x) * 0.5).toFixed(1);
+    const my = ((prev.crestY + cur.crestY) * 0.5).toFixed(1);
+    d += ` Q ${prev.x.toFixed(1)} ${prev.crestY.toFixed(1)} ${mx} ${my}`;
   }
   const last = pts[pts.length - 1];
-  snowPath.lineTo(last.x, last.baseY);
+  d += ` L ${last.x.toFixed(1)} ${last.baseY.toFixed(1)}`;
   for (let i = pts.length - 2; i >= 0; i--) {
-    snowPath.lineTo(pts[i].x, pts[i].baseY);
+    d += ` L ${pts[i].x.toFixed(1)} ${pts[i].baseY.toFixed(1)}`;
+    rimD += ` L ${pts[i].x.toFixed(1)} ${pts[i].baseY.toFixed(1)}`;
   }
-  snowPath.closePath();
+  d += ' Z';
 
-  const rimPath = new Path2D();
-  rimPath.moveTo(pts[0].x, pts[0].baseY);
-  for (let i = 1; i < pts.length; i++) {
-    rimPath.lineTo(pts[i].x, pts[i].baseY);
-  }
-
-  const snowGrad = ctx.createLinearGradient(0, surf.top - pileHeight - 1, 0, surf.top + Math.min(8, r * 0.5));
-  snowGrad.addColorStop(0, 'rgba(250, 252, 255, 0.96)');
-  snowGrad.addColorStop(0.62, 'rgba(222, 237, 255, 0.91)');
-  snowGrad.addColorStop(1, 'rgba(182, 212, 248, 0.78)');
-
-  meta.snowPath = snowPath;
-  meta.rimPath = rimPath;
-  meta.snowGrad = snowGrad;
-  meta.pathKey = key;
-  return { snowPath, rimPath, snowGrad, cached: false };
+  return `<svg viewBox="0 0 ${safeW} ${svgH}" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="rgba(252,253,255,0.97)"/>
+        <stop offset="65%" stop-color="rgba(222,238,255,0.92)"/>
+        <stop offset="100%" stop-color="rgba(182,212,248,0.78)"/>
+      </linearGradient>
+    </defs>
+    <path d="${d}" fill="url(#${gradId})"/>
+    <path d="${rimD}" fill="none" stroke="rgba(147,197,253,0.34)" stroke-width="0.8"/>
+  </svg>`;
 }
 
-function drawSnowCap(ctx, surf, maxThickness) {
-  const geo = getOrBuildSnowGeometry(ctx, surf, maxThickness);
-  if (!geo) return false;
-  ctx.fillStyle = geo.snowGrad;
-  ctx.fill(geo.snowPath);
-  ctx.strokeStyle = 'rgba(147, 197, 253, 0.36)';
-  ctx.lineWidth = 0.85;
-  ctx.stroke(geo.rimPath);
-  return geo.cached;
+function removeWeatherCapsInScope(ownerKey) {
+  document.querySelectorAll(`.wa-weather-cap[data-wa-cap-owner="${ownerKey}"]`).forEach((el) => el.remove());
+  document.querySelectorAll(`.wa-weather-hang-drip[data-wa-cap-owner="${ownerKey}"]`).forEach((el) => el.remove());
 }
 
-function drawRainRimSheen(ctx, surf, timeSec) {
-  const r = Math.min(surf.radius, surf.width * 0.45);
-  const xStart = surf.left + Math.min(r * 0.3, 6);
-  const xEnd = surf.right - Math.min(r * 0.3, 6);
-  const span = xEnd - xStart;
-  if (span < 18) return;
-
-  const wet = clamp(surf.meta?.wet ?? 0.55, 0.25, 1);
-  // Subtle rounded wet rim highlight
-  ctx.strokeStyle = `rgba(186, 230, 253, ${(0.18 * wet).toFixed(2)})`;
-  ctx.lineWidth = surf.isCompose ? 1.4 : 1.0;
-  ctx.beginPath();
-  ctx.moveTo(xStart, surf.top + exactCornerDrop(xStart, surf.left, surf.right, r) + 0.5);
-  const step = Math.max(6, span / 14);
-  for (let x = xStart + step; x < xEnd; x += step) {
-    ctx.lineTo(x, surf.top + exactCornerDrop(x, surf.left, surf.right, r) + 0.5);
+function ensureDomWeatherCap(el, ownerKey, fx, snowPileMax, width, radius, isInset) {
+  if (!el || !el.isConnected) return null;
+  const meta = getSurfaceMeta(el);
+  const cs = getComputedStyle(el);
+  if (cs.position === 'static') {
+    setImportantStyleIfChanged(el, 'position', 'relative');
   }
-  ctx.lineTo(xEnd, surf.top + exactCornerDrop(xEnd, surf.left, surf.right, r) + 0.5);
-  ctx.stroke();
 
-  // Moving specular wet gleam along flat crest
-  const gleamSpan = Math.min(48, span * 0.34);
-  const gx = surf.left + r * 0.5 + (((timeSec * 46 + (surf.meta?.seed || 1) * 63) % Math.max(20, span - r)));
-  const gxEnd = Math.min(surf.right - r * 0.5, gx + gleamSpan);
-  if (gxEnd - gx > 8) {
-    ctx.strokeStyle = `rgba(224, 242, 254, ${(0.42 * wet).toFixed(2)})`;
-    ctx.lineWidth = surf.isCompose ? 1.7 : 1.25;
-    ctx.beginPath();
-    ctx.moveTo(gx, surf.top + 0.5);
-    ctx.lineTo(gxEnd, surf.top + 0.5);
-    ctx.stroke();
+  let cap = el.querySelector(`:scope > .wa-weather-cap[data-wa-cap-owner="${ownerKey}"]`);
+  if (!cap) {
+    cap = document.createElement('div');
+    cap.className = 'wa-weather-cap';
+    cap.dataset.waCapOwner = ownerKey;
+    cap.setAttribute('aria-hidden', 'true');
+    el.appendChild(cap);
   }
+
+  if (cap.dataset.waCap !== fx) {
+    cap.dataset.waCap = fx;
+    cap.innerHTML = '';
+    meta.capKey = '';
+  }
+
+  if (fx === 'snow') {
+    cap.classList.toggle('wa-cap-inset', Boolean(isInset));
+    const widthBucket = Math.round(width / 10) * 10;
+    const thicknessBucket = Math.round(snowPileMax * 2) / 2;
+    const nextKey = `snow|${widthBucket}|${Math.round(radius)}|${thicknessBucket}|${isInset ? 1 : 0}`;
+    if (meta.capKey !== nextKey) {
+      const gradId = `wa-sg-${ownerKey}-${Math.round(meta.seed * 1000)}`;
+      cap.innerHTML = buildSnowSvgMarkup(width, radius, meta.seed, snowPileMax, gradId);
+      meta.capKey = nextKey;
+    }
+    const scaleY = clamp(meta.pile ?? 0.74, 0.42, 1.08);
+    cap.style.transform = `scaleY(${scaleY.toFixed(3)})`;
+  } else {
+    cap.classList.remove('wa-cap-inset');
+    cap.style.transform = '';
+    meta.capKey = 'rain';
+  }
+  return cap;
 }
 
 function drawTeardrop(ctx, x, y, rad, stretch, fx) {
@@ -3250,383 +3678,727 @@ function drawTeardrop(ctx, x, y, rad, stretch, fx) {
   ctx.fill();
 }
 
-function maybeSpawnBubbleDrip(nowMs, fx) {
-  const rate = clamp(globalSettings.weatherDripRate ?? 25, 0, 100);
-  if (!globalSettings.weatherBubbleFX || rate <= 0) return;
-  const maxConcurrent = fx === 'snow' ? 2 + Math.floor(rate / 35) : 2 + Math.floor(rate / 25);
-  if (weatherDrips.length >= maxConcurrent || nowMs < nextDripSpawnAt) return;
+function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getSurfaces, isSidebar = false }) {
+  let canvas = null;
+  let ctx = null;
+  let rafId = null;
+  let lastTs = 0;
+  let activeEffect = 'off';
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let needsResize = true;
+  let particles = [];
+  let drips = [];
+  let splashes = [];
+  let ripples = [];
+  let surfaces = [];
+  let avgFrameMs = 0;
+  let surfaceDirty = true;
+  let lastScanMs = 0;
+  let scrollTarget = null;
+  let resizeObserver = null;
+  let nextDripAt = 0;
+  const activeCapEls = new Set();
 
-  const composeSurf = weatherSurfaces.find((s) => s.isCompose);
-  const cutoffY = composeSurf ? composeSurf.top - 36 : 9999;
-  const candidates = weatherSurfaces.filter((s) => !s.isCompose && s.bottom < cutoffY && s.width >= 44);
-  if (candidates.length === 0) return;
-
-  const upperFirst = candidates.filter((s) => s.top < cutoffY * 0.72);
-  const pool = upperFirst.length > 0 ? upperFirst : candidates;
-  const sentBias = pool.filter((s) => s.isOut);
-  const pickPool = sentBias.length > 0 && Math.random() < 0.65 ? sentBias : pool;
-  const chosen = pickPool[Math.floor(Math.random() * pickPool.length)];
-  const offsetX = 12 + Math.random() * Math.max(8, chosen.width - 24);
-
-  weatherDrips.push({
-    fx,
-    x: chosen.left + offsetX,
-    dxFromLeft: offsetX,
-    y: chosen.bottom - 0.5,
-    startY: chosen.bottom - 0.5,
-    vy: 0,
-    age: 0,
-    hangDuration: fx === 'snow' ? 0.52 : 0.42,
-    radius: fx === 'snow' ? 1.8 + Math.random() * 0.8 : 2.1 + Math.random() * 0.9,
-    sourceEl: chosen.el,
-  });
-
-  const factor = (105 - rate) / 80;
-  const baseMs = fx === 'snow' ? 1850 : 1250;
-  nextDripSpawnAt = nowMs + Math.max(260, baseMs * factor * (0.7 + Math.random() * 0.6));
-}
-
-function stepWeatherFrame(nowMs) {
-  weatherRaf = null;
-  if (!shouldWeatherAnimate()) return;
-
-  const frameStart = performance.now();
-  const size = syncWeatherCanvasSize();
-  if (!size || !weatherCtx) return;
-  const { w, h } = size;
-
-  const dt = weatherLastTs > 0 ? Math.min((nowMs - weatherLastTs) / 1000, 0.05) : 0.016;
-  weatherLastTs = nowMs;
-  const timeSec = nowMs / 1000;
-
-  if (surfaceScanDirty || nowMs - lastSurfaceScanMs > 320) {
-    rebuildWeatherSurfaces();
+  function spawnParticle(fx, w, h, randomY) {
+    if (fx === 'snow') {
+      const layer = Math.random();
+      const r = isSidebar ? (1.2 + layer * 2.4) : (1.4 + layer * 3.1);
+      return {
+        x: Math.random() * w,
+        y: randomY ? Math.random() * h : -8 - Math.random() * 26,
+        vx: -5 + Math.random() * 10,
+        vy: (isSidebar ? 16 : 18) + layer * 34 + Math.random() * 8,
+        r,
+        alpha: 0.34 + layer * 0.54,
+        phase: Math.random() * Math.PI * 2,
+        freq: 0.7 + Math.random() * 1.15,
+        amp: (isSidebar ? 4 : 6) + layer * (isSidebar ? 9 : 14),
+      };
+    }
+    const depth = Math.random();
+    const bucket = depth < 0.35 ? 0 : depth < 0.75 ? 1 : 2;
+    return {
+      x: Math.random() * (w + 90),
+      y: randomY ? Math.random() * h : -28 - Math.random() * 80,
+      vx: -48 - depth * 32,
+      vy: 350 + depth * 310,
+      len: 10 + depth * 16,
+      bucket,
+    };
   }
 
-  const fx = globalSettings.weatherEffect;
-  const bubbleFxOn = globalSettings.weatherBubbleFX !== false;
-  const snowPileMax = 2.0 + (clamp(globalSettings.weatherSnowPile ?? 65, 0, 100) / 100) * 5.8;
+  function reconcileParticleCount(fx, density, w, h) {
+    const target = fx === 'snow'
+      ? Math.round((isSidebar ? 10 : 18) + (density / 100) * (isSidebar ? 48 : 82))
+      : Math.round((isSidebar ? 14 : 28) + (density / 100) * (isSidebar ? 58 : 104));
 
-  reconcileWeatherParticleCount(fx, w, h);
+    if (activeEffect !== fx) {
+      activeEffect = fx;
+      particles = [];
+      drips = [];
+      splashes = [];
+      ripples = [];
+      removeWeatherCapsInScope(key);
+      activeCapEls.clear();
+    }
+    while (particles.length < target) particles.push(spawnParticle(fx, w, h, true));
+    if (particles.length > target) particles.length = target;
+  }
 
-  const ctx = weatherCtx;
-  ctx.clearRect(0, 0, w, h);
+  function syncCanvasSize() {
+    if (!canvas || !canvas.isConnected) return null;
+    const host = canvas.parentElement;
+    if (!host) return null;
+    if (needsResize || width <= 0 || height <= 0) {
+      if (isSidebar) {
+        const sideEl = document.querySelector(SEL.sidebarFull);
+        if (sideEl && host !== sideEl) {
+          const hRect = host.getBoundingClientRect();
+          const sRect = sideEl.getBoundingClientRect();
+          const nRect = navStripEl?.isConnected ? navStripEl.getBoundingClientRect() : null;
+          const leftEdge = nRect ? Math.min(nRect.left, sRect.left) : sRect.left;
+          const leftPx = Math.max(0, Math.round(leftEdge - hRect.left));
+          const wPx = Math.max(1, Math.round(sRect.right - leftEdge));
+          canvas.style.left = `${leftPx}px`;
+          canvas.style.right = 'auto';
+          canvas.style.width = `${wPx}px`;
+          width = wPx;
+        } else {
+          canvas.style.left = '0px';
+          canvas.style.right = '0px';
+          canvas.style.width = '100%';
+          width = Math.max(1, Math.floor(host.clientWidth));
+        }
+      } else {
+        width = Math.max(1, Math.floor(host.clientWidth));
+      }
+      height = Math.max(1, Math.floor(host.clientHeight));
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx = canvas.getContext('2d');
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      needsResize = false;
+      surfaceDirty = true;
+    }
+    return { w: width, h: height };
+  }
 
-  const headerBottom = weatherSurfaces[0]?.headerBottom ?? 0;
-  const panelBottom = weatherSurfaces[0]?.panelBottom ?? h;
-  const composeSurf = weatherSurfaces.find((s) => s.isCompose);
-  const gust = Math.sin(timeSec * 0.45) * 14;
-  let cachedCount = 0;
+  function refreshSurfacesAndCaps(cfg) {
+    surfaceDirty = false;
+    lastScanMs = performance.now();
+    const host = canvas?.parentElement;
+    if (!host) {
+      surfaces = [];
+      return;
+    }
+    const cRect = canvas.getBoundingClientRect();
+    const snowPileMax = (isSidebar ? 1.8 : 2.2) + (cfg.snowPile / 100) * (isSidebar ? 4.4 : 6.0);
+    const next = cfg.bubbleFX ? getSurfaces(host, cRect) : [];
+    surfaces = next;
 
-  // 1. Update & draw falling sky particles
-  if (fx === 'snow') {
-    const sprite = getSnowSprite();
-    for (let i = 0; i < weatherParticles.length; i++) {
-      const p = weatherParticles[i];
-      p.x += (p.vx + gust * 0.35 + Math.sin(timeSec * p.freq + p.phase) * p.amp) * dt;
-      p.y += p.vy * dt;
+    const seen = new Set();
+    for (const s of next) {
+      seen.add(s.el);
+      ensureDomWeatherCap(
+        s.el,
+        key,
+        cfg.effect,
+        s.isCompose ? snowPileMax : Math.min(snowPileMax * 0.9, 6.2),
+        s.width,
+        s.radius,
+        s.isInset
+      );
+      activeCapEls.add(s.el);
+    }
+    for (const el of Array.from(activeCapEls)) {
+      if (!seen.has(el) || !el.isConnected) {
+        if (el.isConnected) {
+          el.querySelector(`:scope > .wa-weather-cap[data-wa-cap-owner="${key}"]`)?.remove();
+          el.querySelector(`:scope > .wa-weather-hang-drip[data-wa-cap-owner="${key}"]`)?.remove();
+        }
+        activeCapEls.delete(el);
+      }
+    }
+  }
 
-      if (bubbleFxOn) {
-        for (let j = 0; j < weatherSurfaces.length; j++) {
-          const s = weatherSurfaces[j];
-          if (p.x >= s.left + 6 && p.x <= s.right - 6 && p.y >= s.top - 2 && p.y <= s.top + 4 && p.y >= headerBottom) {
-            if (s.meta && s.meta.pile < 1) s.meta.pile = Math.min(1, s.meta.pile + 0.02);
-            if (Math.random() < 0.22 && weatherSplashes.length < 32) {
-              weatherSplashes.push({ fx: 'snow', x: p.x, y: s.top - 1, vx: -10 + Math.random() * 20, vy: -14 - Math.random() * 12, r: 1.1, life: 0.3, maxLife: 0.3 });
+  function maybeSpawnDrip(nowMs, cfg) {
+    if (!cfg.bubbleFX || cfg.dripRate <= 0) return;
+    const maxConcurrent = (isSidebar ? 1 : 2) + Math.floor(cfg.dripRate / (cfg.effect === 'snow' ? 40 : 28));
+    if (drips.length >= maxConcurrent || nowMs < nextDripAt) return;
+
+    const composeSurf = surfaces.find((s) => s.isCompose);
+    const cutoffY = composeSurf ? composeSurf.top - 32 : height - 30;
+    const candidates = surfaces.filter((s) => !s.isCompose && s.bottom < cutoffY && s.bottom > s.headerBottom + 16 && s.width >= 44);
+    if (!candidates.length) return;
+
+    const upper = candidates.filter((s) => s.top < cutoffY * 0.75);
+    const pool = upper.length ? upper : candidates;
+    const sentBias = !isSidebar ? pool.filter((s) => s.isOut) : [];
+    const pickPool = sentBias.length && Math.random() < 0.65 ? sentBias : pool;
+    const chosen = pickPool[Math.floor(Math.random() * pickPool.length)];
+    const offsetX = 12 + Math.random() * Math.max(8, chosen.width - 24);
+    const hangMs = cfg.effect === 'snow' ? 480 : 400;
+
+    // Attach hanging droplet directly to the DOM bubble so it NEVER lags during scrolling!
+    let hangEl = null;
+    if (chosen.el?.isConnected) {
+      hangEl = document.createElement('span');
+      hangEl.className = 'wa-weather-hang-drip';
+      hangEl.dataset.waCapOwner = key;
+      hangEl.dataset.fx = cfg.effect;
+      hangEl.style.left = `${Math.round(offsetX)}px`;
+      chosen.el.appendChild(hangEl);
+    }
+
+    drips.push({
+      fx: cfg.effect,
+      x: chosen.left + offsetX,
+      dxFromLeft: offsetX,
+      y: chosen.bottom + 1,
+      startY: chosen.bottom + 1,
+      vy: 0,
+      age: 0,
+      hangDuration: hangMs / 1000,
+      released: false,
+      radius: cfg.effect === 'snow' ? 1.8 + Math.random() * 0.7 : 2.1 + Math.random() * 0.8,
+      sourceEl: chosen.el,
+      hangEl,
+    });
+
+    const factor = (105 - cfg.dripRate) / 80;
+    const baseMs = (isSidebar ? 2400 : 1850) * (cfg.effect === 'snow' ? 1.0 : 0.72);
+    nextDripAt = nowMs + Math.max(320, baseMs * factor * (0.7 + Math.random() * 0.6));
+  }
+
+  function stepFrame(nowMs) {
+    rafId = null;
+    const cfg = getConfig();
+    if (!shouldWeatherAnimateFor(cfg)) return;
+
+    const frameStart = performance.now();
+    const size = syncCanvasSize();
+    if (!size || !ctx) return;
+    const { w, h } = size;
+
+    const dt = lastTs > 0 ? Math.min((nowMs - lastTs) / 1000, 0.05) : 0.016;
+    lastTs = nowMs;
+    const timeSec = nowMs / 1000;
+
+    if (surfaceDirty || nowMs - lastScanMs > 300) {
+      refreshSurfacesAndCaps(cfg);
+    }
+
+    reconcileParticleCount(cfg.effect, cfg.density, w, h);
+    ctx.clearRect(0, 0, w, h);
+
+    const headerBottom = surfaces[0]?.headerBottom ?? 0;
+    const gust = Math.sin(timeSec * 0.45) * (isSidebar ? 8 : 14);
+
+    // 1. Falling particles (sky only — caps live in scrolling DOM elements!)
+    if (cfg.effect === 'snow') {
+      const sprite = getSnowSprite();
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.x += (p.vx + gust * 0.35 + Math.sin(timeSec * p.freq + p.phase) * p.amp) * dt;
+        p.y += p.vy * dt;
+
+        if (cfg.bubbleFX) {
+          for (let j = 0; j < surfaces.length; j++) {
+            const s = surfaces[j];
+            if (p.x >= s.left + 6 && p.x <= s.right - 6 && p.y >= s.top - 2 && p.y <= s.top + 4 && p.y >= headerBottom) {
+              if (s.meta && s.meta.pile < 1.04) {
+                s.meta.pile = Math.min(1.04, s.meta.pile + 0.02);
+                const capEl = s.el.querySelector(`:scope > .wa-weather-cap[data-wa-cap-owner="${key}"]`);
+                if (capEl) capEl.style.transform = `scaleY(${s.meta.pile.toFixed(3)})`;
+              }
+              if (Math.random() < 0.22 && splashes.length < (isSidebar ? 18 : 32)) {
+                splashes.push({ fx: 'snow', x: p.x, y: s.top - 1, vx: -10 + Math.random() * 20, vy: -14 - Math.random() * 12, r: 1.1, life: 0.3, maxLife: 0.3 });
+              }
+              Object.assign(p, spawnParticle('snow', w, h, false));
+              break;
             }
-            Object.assign(p, spawnParticle('snow', w, h, false));
-            break;
           }
         }
+
+        if (p.y > h + 10 || p.x < -20 || p.x > w + 20) {
+          Object.assign(p, spawnParticle('snow', w, h, false));
+        }
+
+        ctx.globalAlpha = p.alpha;
+        const d = p.r * 2.2;
+        ctx.drawImage(sprite, p.x - d * 0.5, p.y - d * 0.5, d, d);
       }
+      ctx.globalAlpha = 1;
+    } else {
+      const bucketPaths = [new Path2D(), new Path2D(), new Path2D()];
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.x += (p.vx + gust * 0.55) * dt;
+        p.y += p.vy * dt;
 
-      if (p.y > h + 10 || p.x < -20 || p.x > w + 20) {
-        Object.assign(p, spawnParticle('snow', w, h, false));
-      }
-
-      ctx.globalAlpha = p.alpha;
-      const d = p.r * 2.2;
-      ctx.drawImage(sprite, p.x - d * 0.5, p.y - d * 0.5, d, d);
-    }
-    ctx.globalAlpha = 1;
-  } else {
-    // 3 alpha-bucketed path batches = 3 stroke() calls/frame instead of ~120
-    const bucketPaths = [new Path2D(), new Path2D(), new Path2D()];
-    for (let i = 0; i < weatherParticles.length; i++) {
-      const p = weatherParticles[i];
-      p.x += (p.vx + gust * 0.6) * dt;
-      p.y += p.vy * dt;
-
-      if (bubbleFxOn) {
-        for (let j = 0; j < weatherSurfaces.length; j++) {
-          const s = weatherSurfaces[j];
-          if (p.x >= s.left + 8 && p.x <= s.right - 8 && p.y >= s.top - 2 && p.y <= s.top + 10 && p.y >= headerBottom) {
-            if (s.meta && s.meta.wet < 1) s.meta.wet = Math.min(1, s.meta.wet + 0.03);
-            if (s.isCompose && Math.random() < 0.28 && weatherRipples.length < 14) {
-              weatherRipples.push({ x: p.x, y: s.top + 0.5, rx: 1.5, maxRx: 8 + Math.random() * 6, life: 0.32, maxLife: 0.32 });
+        if (cfg.bubbleFX) {
+          for (let j = 0; j < surfaces.length; j++) {
+            const s = surfaces[j];
+            if (p.x >= s.left + 8 && p.x <= s.right - 8 && p.y >= s.top - 2 && p.y <= s.top + 10 && p.y >= headerBottom) {
+              if (s.isCompose && Math.random() < 0.28 && ripples.length < 14) {
+                ripples.push({ x: p.x, y: s.top + 0.5, rx: 1.5, maxRx: 8 + Math.random() * 6, life: 0.32, maxLife: 0.32 });
+              }
+              if (Math.random() < 0.24 && splashes.length < (isSidebar ? 18 : 34)) {
+                for (let k = 0; k < 2; k++) {
+                  splashes.push({
+                    fx: 'rain',
+                    x: p.x,
+                    y: s.top,
+                    vx: (k === 0 ? -1 : 1) * (15 + Math.random() * 24),
+                    vy: -(22 + Math.random() * 30),
+                    r: 1.0,
+                    life: 0.26,
+                    maxLife: 0.26,
+                  });
+                }
+              }
+              Object.assign(p, spawnParticle('rain', w, h, false));
+              break;
             }
-            if (Math.random() < 0.25 && weatherSplashes.length < 36) {
-              for (let k = 0; k < 2; k++) {
-                weatherSplashes.push({
-                  fx: 'rain',
-                  x: p.x,
+          }
+        }
+
+        if (p.y > h + 30 || p.x < -30) {
+          Object.assign(p, spawnParticle('rain', w, h, false));
+        }
+
+        const bp = bucketPaths[p.bucket];
+        bp.moveTo(p.x, p.y);
+        bp.lineTo(p.x - p.vx * 0.028, p.y - p.len);
+      }
+      ctx.lineCap = 'round';
+      const styles = ['rgba(186, 230, 253, 0.16)', 'rgba(186, 230, 253, 0.30)', 'rgba(216, 242, 255, 0.48)'];
+      const widths = [0.85, 1.1, 1.35];
+      for (let b = 0; b < 3; b++) {
+        ctx.strokeStyle = styles[b];
+        ctx.lineWidth = widths[b];
+        ctx.stroke(bucketPaths[b]);
+      }
+    }
+
+    // 2. Hanging DOM drips -> free-falling canvas teardrops + ripples/splashes
+    if (cfg.bubbleFX) {
+      maybeSpawnDrip(nowMs, cfg);
+      const cRect = canvas.getBoundingClientRect();
+
+      for (let i = drips.length - 1; i >= 0; i--) {
+        const d = drips[i];
+        d.age += dt;
+        if (d.age < d.hangDuration) continue; // Hanging drip is rendered smoothly in DOM!
+
+        if (!d.released) {
+          d.released = true;
+          if (d.hangEl) {
+            const hr = d.hangEl.getBoundingClientRect();
+            d.x = hr.left + hr.width * 0.5 - cRect.left;
+            d.y = hr.bottom - cRect.top;
+            d.startY = d.y;
+            d.hangEl.remove();
+            d.hangEl = null;
+          } else if (d.sourceEl?.isConnected) {
+            const sr = d.sourceEl.getBoundingClientRect();
+            d.x = sr.left + d.dxFromLeft - cRect.left;
+            d.y = sr.bottom - cRect.top;
+            d.startY = d.y;
+          }
+        }
+
+        d.vy += (d.fx === 'snow' ? 280 : 410) * dt;
+        d.y += d.vy * dt;
+
+        let hit = d.y > h + 12;
+        if (!hit) {
+          for (const s of surfaces) {
+            if (s.el === d.sourceEl) continue;
+            if (d.x >= s.left + 8 && d.x <= s.right - 8 && d.y >= s.top - 1 && d.y <= s.top + 8 && d.y > d.startY + 14) {
+              hit = true;
+              if (d.fx === 'rain' && s.isCompose && ripples.length < 16) {
+                ripples.push({ x: d.x, y: s.top + 0.5, rx: 1.5, maxRx: 11, life: 0.34, maxLife: 0.34 });
+              }
+              for (let k = 0; k < 3 && splashes.length < 44; k++) {
+                splashes.push({
+                  fx: d.fx,
+                  x: d.x,
                   y: s.top,
-                  vx: (k === 0 ? -1 : 1) * (15 + Math.random() * 24),
-                  vy: -(22 + Math.random() * 30),
-                  r: 1.0,
-                  life: 0.26,
-                  maxLife: 0.26,
+                  vx: (k - 1) * (18 + Math.random() * 20),
+                  vy: -(24 + Math.random() * 28),
+                  r: 1.1,
+                  life: 0.3,
+                  maxLife: 0.3,
                 });
               }
+              break;
             }
-            Object.assign(p, spawnParticle('rain', w, h, false));
-            break;
           }
         }
-      }
-
-      if (p.y > h + 30 || p.x < -30) {
-        Object.assign(p, spawnParticle('rain', w, h, false));
-      }
-
-      const bp = bucketPaths[p.bucket];
-      bp.moveTo(p.x, p.y);
-      bp.lineTo(p.x - p.vx * 0.028, p.y - p.len);
-    }
-    ctx.lineCap = 'round';
-    const styles = ['rgba(186, 230, 253, 0.16)', 'rgba(186, 230, 253, 0.30)', 'rgba(216, 242, 255, 0.48)'];
-    const widths = [0.85, 1.1, 1.35];
-    for (let b = 0; b < 3; b++) {
-      ctx.strokeStyle = styles[b];
-      ctx.lineWidth = widths[b];
-      ctx.stroke(bucketPaths[b]);
-    }
-  }
-
-  // 2. Surface accumulation (Path2D cached for bubbles & compose box)
-  if (bubbleFxOn && weatherSurfaces.length > 0) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, headerBottom, w, Math.max(0, panelBottom - headerBottom));
-    ctx.clip();
-    for (const s of weatherSurfaces) {
-      if (s.isCompose) continue;
-      if (fx === 'snow') {
-        if (drawSnowCap(ctx, s, Math.min(5.2, snowPileMax * 0.85))) cachedCount++;
-      } else {
-        drawRainRimSheen(ctx, s, timeSec);
-      }
-    }
-    ctx.restore();
-
-    if (composeSurf) {
-      if (fx === 'snow') {
-        if (drawSnowCap(ctx, composeSurf, snowPileMax)) cachedCount++;
-      } else {
-        drawRainRimSheen(ctx, composeSurf, timeSec);
-      }
-    }
-
-    // 3. Scroll-anchored teardrop drips off higher bubbles
-    maybeSpawnBubbleDrip(nowMs, fx);
-    const surfByEl = new Map();
-    for (const s of weatherSurfaces) surfByEl.set(s.el, s);
-
-    for (let i = weatherDrips.length - 1; i >= 0; i--) {
-      const d = weatherDrips[i];
-      d.age += dt;
-      if (d.age < d.hangDuration) {
-        const anchor = surfByEl.get(d.sourceEl);
-        if (!anchor || anchor.bottom < headerBottom + 4 || anchor.bottom > panelBottom) {
-          weatherDrips.splice(i, 1);
+        if (hit) {
+          drips.splice(i, 1);
           continue;
         }
-        d.x = anchor.left + d.dxFromLeft;
-        d.y = anchor.bottom - 0.5;
-        d.startY = d.y;
-        const grow = d.radius * (0.45 + 0.55 * (d.age / d.hangDuration));
-        drawTeardrop(ctx, d.x, d.y + grow * 0.65, grow, grow * 0.85, d.fx);
-        continue;
+        drawTeardrop(ctx, d.x, d.y, d.radius, Math.min(11, d.vy * 0.026), d.fx);
       }
 
-      d.vy += (d.fx === 'snow' ? 280 : 410) * dt;
-      d.y += d.vy * dt;
-
-      let hit = d.y > h + 12;
-      if (!hit) {
-        for (const s of weatherSurfaces) {
-          if (s.el === d.sourceEl) continue;
-          if (d.x >= s.left + 8 && d.x <= s.right - 8 && d.y >= s.top - 1 && d.y <= s.top + 8 && d.y > d.startY + 14) {
-            hit = true;
-            if (d.fx === 'rain' && s.isCompose && weatherRipples.length < 16) {
-              weatherRipples.push({ x: d.x, y: s.top + 0.5, rx: 1.5, maxRx: 11, life: 0.34, maxLife: 0.34 });
-            }
-            for (let k = 0; k < 3 && weatherSplashes.length < 44; k++) {
-              weatherSplashes.push({
-                fx: d.fx,
-                x: d.x,
-                y: s.top,
-                vx: (k - 1) * (18 + Math.random() * 20),
-                vy: -(24 + Math.random() * 28),
-                r: 1.1,
-                life: 0.3,
-                maxLife: 0.3,
-              });
-            }
-            break;
-          }
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        rp.life -= dt;
+        if (rp.life <= 0) {
+          ripples.splice(i, 1);
+          continue;
         }
+        const prog = 1 - rp.life / rp.maxLife;
+        const rx = 1.5 + prog * rp.maxRx;
+        ctx.strokeStyle = `rgba(224, 242, 254, ${((1 - prog) * 0.5).toFixed(2)})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.ellipse(rp.x, rp.y, rx, rx * 0.24, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
-      if (hit) {
-        weatherDrips.splice(i, 1);
-        continue;
+      for (let i = splashes.length - 1; i >= 0; i--) {
+        const sp = splashes[i];
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          splashes.splice(i, 1);
+          continue;
+        }
+        sp.vy += 170 * dt;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        const a = Math.max(0, sp.life / sp.maxLife) * 0.78;
+        ctx.fillStyle = sp.fx === 'snow' ? `rgba(241, 248, 255, ${a.toFixed(2)})` : `rgba(186, 230, 253, ${a.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.r || 1.0, 0, Math.PI * 2);
+        ctx.fill();
       }
-      drawTeardrop(ctx, d.x, d.y, d.radius, Math.min(11, d.vy * 0.026), d.fx);
     }
 
-    // 4. Expanding elliptical rain ripples on typing box
-    for (let i = weatherRipples.length - 1; i >= 0; i--) {
-      const rp = weatherRipples[i];
-      rp.life -= dt;
-      if (rp.life <= 0) {
-        weatherRipples.splice(i, 1);
-        continue;
-      }
-      const prog = 1 - rp.life / rp.maxLife;
-      const rx = 1.5 + prog * rp.maxRx;
-      ctx.strokeStyle = `rgba(224, 242, 254, ${((1 - prog) * 0.5).toFixed(2)})`;
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.ellipse(rp.x, rp.y, rx, rx * 0.24, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    const frameMs = performance.now() - frameStart;
+    avgFrameMs = avgFrameMs === 0 ? frameMs : avgFrameMs * 0.85 + frameMs * 0.15;
 
-    // 5. Micro splashes / snowmelt puffs
-    for (let i = weatherSplashes.length - 1; i >= 0; i--) {
-      const sp = weatherSplashes[i];
-      sp.life -= dt;
-      if (sp.life <= 0) {
-        weatherSplashes.splice(i, 1);
-        continue;
-      }
-      sp.vy += 170 * dt;
-      sp.x += sp.vx * dt;
-      sp.y += sp.vy * dt;
-      const a = Math.max(0, sp.life / sp.maxLife) * 0.78;
-      ctx.fillStyle = sp.fx === 'snow' ? `rgba(241, 248, 255, ${a.toFixed(2)})` : `rgba(186, 230, 253, ${a.toFixed(2)})`;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, sp.r || 1.0, 0, Math.PI * 2);
-      ctx.fill();
+    if (shouldWeatherAnimateFor(getConfig())) {
+      rafId = requestAnimationFrame(stepFrame);
     }
-  } else {
-    weatherDrips = [];
-    weatherSplashes = [];
-    weatherRipples = [];
   }
 
-  weatherCachedPaths = cachedCount;
-  const frameMs = performance.now() - frameStart;
-  weatherAvgFrameMs = weatherAvgFrameMs === 0 ? frameMs : weatherAvgFrameMs * 0.85 + frameMs * 0.15;
-
-  if (shouldWeatherAnimate()) {
-    weatherRaf = requestAnimationFrame(stepWeatherFrame);
+  function onScroll() {
+    surfaceDirty = true;
   }
+
+  function stop(removeCanvas = true) {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    lastTs = 0;
+    if (removeCanvas) {
+      for (const d of drips) d.hangEl?.remove();
+      particles = [];
+      drips = [];
+      splashes = [];
+      ripples = [];
+      surfaces = [];
+      activeEffect = 'off';
+      avgFrameMs = 0;
+      width = 0;
+      height = 0;
+      needsResize = true;
+      removeWeatherCapsInScope(key);
+      activeCapEls.clear();
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      if (scrollTarget) {
+        scrollTarget.removeEventListener('scroll', onScroll);
+        scrollTarget = null;
+      }
+      if (canvas) {
+        canvas.remove();
+        canvas = null;
+        ctx = null;
+      }
+    }
+  }
+
+  function puffComposeBox() {
+    const cfg = getConfig();
+    if (!shouldWeatherAnimateFor(cfg) || !cfg.bubbleFX) return;
+    const composeSurf = surfaces.find((s) => s.isCompose);
+    if (!composeSurf) return;
+    const count = cfg.effect === 'snow' ? 11 : 6;
+    for (let i = 0; i < count && splashes.length < 48; i++) {
+      splashes.push({
+        fx: cfg.effect,
+        x: composeSurf.left + 16 + Math.random() * Math.max(20, composeSurf.width - 32),
+        y: composeSurf.top - 1,
+        vx: -34 + Math.random() * 68,
+        vy: -(32 + Math.random() * 52),
+        r: cfg.effect === 'snow' ? 1.2 + Math.random() * 1.1 : 1.0,
+        life: 0.42 + Math.random() * 0.24,
+        maxLife: 0.66,
+      });
+    }
+    if (cfg.effect === 'snow' && composeSurf.meta) {
+      composeSurf.meta.pile = Math.max(0.45, composeSurf.meta.pile - 0.1);
+      const capEl = composeSurf.el.querySelector(`:scope > .wa-weather-cap[data-wa-cap-owner="${key}"]`);
+      if (capEl) capEl.style.transform = `scaleY(${composeSurf.meta.pile.toFixed(3)})`;
+    }
+  }
+
+  function sync() {
+    const cfg = getConfig();
+    const host = getHost();
+    const active = (cfg.effect === 'snow' || cfg.effect === 'rain') && Boolean(host);
+
+    if (!active) {
+      stop(true);
+      return;
+    }
+
+    if (!canvas || !canvas.isConnected || canvas.parentElement !== host) {
+      stop(true);
+      canvas = document.createElement('canvas');
+      canvas.id = isSidebar ? 'wa-theme-sidebar-weather-canvas' : 'wa-theme-weather-canvas';
+      canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;';
+      if (getComputedStyle(host).position === 'static') {
+        setImportantStyleIfChanged(host, 'position', 'relative');
+      }
+      host.appendChild(canvas);
+      ctx = canvas.getContext('2d');
+      needsResize = true;
+
+      resizeObserver = new ResizeObserver(() => {
+        needsResize = true;
+        surfaceDirty = true;
+      });
+      resizeObserver.observe(host);
+    }
+
+    const sc = getScrollContainer() || host;
+    if (scrollTarget !== sc) {
+      if (scrollTarget) scrollTarget.removeEventListener('scroll', onScroll);
+      scrollTarget = sc;
+      scrollTarget?.addEventListener('scroll', onScroll, { passive: true });
+    }
+
+    // Apply/update scroll-locked DOM caps immediately even on effect switch!
+    if (activeEffect !== cfg.effect) {
+      activeEffect = cfg.effect;
+      particles = [];
+      for (const d of drips) d.hangEl?.remove();
+      drips = [];
+      splashes = [];
+      ripples = [];
+    }
+    syncCanvasSize();
+    refreshSurfacesAndCaps(cfg);
+
+    if (!shouldWeatherAnimateFor(cfg)) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastTs = 0;
+      return;
+    }
+
+    if (rafId === null) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(stepFrame);
+    }
+  }
+
+  function getDiagnostic() {
+    const cfg = getConfig();
+    return {
+      effect: cfg.effect,
+      canvasPresent: Boolean(canvas && canvas.isConnected),
+      running: Boolean(rafId !== null),
+      particles: particles.length,
+      activeDrips: drips.length,
+      ripples: ripples.length,
+      trackedSurfaces: surfaces.length,
+      domCaps: activeCapEls.size,
+      avgFrameMs: Number(avgFrameMs.toFixed(2)),
+    };
+  }
+
+  return {
+    sync,
+    stop,
+    markDirty: () => { surfaceDirty = true; },
+    puffComposeBox,
+    getDiagnostic,
+  };
+}
+
+function collectChatWeatherSurfaces(host, cRect) {
+  const headerEl = document.querySelector(SEL.header);
+  const panelEl = document.querySelector(SEL.chatPanel);
+  const headerBottom = headerEl ? Math.max(0, headerEl.getBoundingClientRect().bottom - cRect.top) : 59;
+  const panelRect = panelEl?.getBoundingClientRect();
+  const panelBottom = panelRect ? Math.min(cRect.height, panelRect.bottom - cRect.top) : cRect.height - 62;
+
+  const next = [];
+  const composeEl = (composeBoxEl && composeBoxEl.isConnected ? composeBoxEl : null) || document.querySelector(SEL.composeBox);
+  if (composeEl) {
+    const cr = composeEl.getBoundingClientRect();
+    if (cr.width >= 60 && cr.height >= 24) {
+      const meta = getSurfaceMeta(composeEl);
+      if (meta.radius == null) {
+        const parsed = parseFloat(getComputedStyle(composeEl).borderTopLeftRadius);
+        meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, cr.height * 0.5) : 22;
+      }
+      const cOverflow = getComputedStyle(composeEl).overflowY;
+      next.push({
+        el: composeEl,
+        isCompose: true,
+        isOut: false,
+        isInset: cOverflow === 'hidden' || cOverflow === 'clip',
+        left: cr.left - cRect.left,
+        top: cr.top - cRect.top,
+        right: cr.right - cRect.left,
+        bottom: cr.bottom - cRect.top,
+        width: cr.width,
+        height: cr.height,
+        radius: meta.radius,
+        headerBottom,
+        panelBottom,
+        meta,
+      });
+    }
+  }
+
+  const seen = new Set();
+  host.querySelectorAll('[data-wa-theme-bg="1"]').forEach((bgEl) => {
+    if (seen.has(bgEl) || !bgEl.isConnected) return;
+    seen.add(bgEl);
+    const r = bgEl.getBoundingClientRect();
+    if (r.width < 32 || r.height < 20) return;
+    const top = r.top - cRect.top;
+    const bottom = r.bottom - cRect.top;
+    if (bottom < headerBottom + 4 || top > panelBottom - 4) return;
+    const meta = getSurfaceMeta(bgEl);
+    if (meta.radius == null) {
+      const parsed = parseFloat(getComputedStyle(bgEl).borderTopLeftRadius);
+      meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, r.height * 0.48) : (globalSettings.zenUiMode ? 16 : 9);
+    }
+    const ov = getComputedStyle(bgEl).overflowY;
+    next.push({
+      el: bgEl,
+      isCompose: false,
+      isOut: Boolean(bgEl.closest('.message-out')),
+      isInset: ov === 'hidden' || ov === 'clip',
+      left: r.left - cRect.left,
+      top,
+      right: r.right - cRect.left,
+      bottom,
+      width: r.width,
+      height: r.height,
+      radius: meta.radius,
+      headerBottom,
+      panelBottom,
+      meta,
+    });
+  });
+  return next;
+}
+
+function collectSidebarWeatherSurfaces(_host, cRect) {
+  const sideEl = document.querySelector(SEL.sidebarFull);
+  if (!sideEl) return [];
+  const clhEl = document.querySelector(SEL.chatlistHeader);
+  const paneEl = document.querySelector(SEL.leftPanel);
+  const headerBottom = clhEl ? Math.max(0, clhEl.getBoundingClientRect().bottom - cRect.top) : 56;
+  const paneBottom = paneEl ? Math.min(cRect.height, paneEl.getBoundingClientRect().bottom - cRect.top) : cRect.height;
+
+  const next = [];
+  const cards = Array.from(sideEl.querySelectorAll(SEL.chatListItem))
+    .filter((el) => !el.parentElement?.closest(SEL.chatListItem))
+    .slice(0, 14);
+  for (const card of cards) {
+    const r = card.getBoundingClientRect();
+    if (r.width < 80 || r.height < 36) continue;
+    const top = r.top - cRect.top;
+    const bottom = r.bottom - cRect.top;
+    if (bottom < headerBottom + 8 || top > paneBottom - 4) continue;
+    const meta = getSurfaceMeta(card);
+    if (meta.radius == null) {
+      const parsed = parseFloat(getComputedStyle(card).borderTopLeftRadius);
+      meta.radius = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 14) : (globalSettings.floatingCards ? 10 : 4);
+    }
+    const ov = getComputedStyle(card).overflowY;
+    next.push({
+      el: card,
+      isCompose: false,
+      isOut: false,
+      isInset: ov === 'hidden' || ov === 'clip',
+      left: r.left - cRect.left,
+      top,
+      right: r.right - cRect.left,
+      bottom,
+      width: r.width,
+      height: r.height,
+      radius: meta.radius,
+      headerBottom,
+      panelBottom: paneBottom,
+      meta,
+    });
+  }
+  return next;
+}
+
+function ensureWeatherEngines() {
+  if (!chatWeatherEngine) {
+    chatWeatherEngine = createWeatherEngine({
+      key: 'chat',
+      getHost: () => document.querySelector(SEL.main),
+      getScrollContainer: () => document.querySelector(SEL.chatPanel) || document.querySelector(SEL.main),
+      getConfig: () => resolvedChatWeather(currentChatName),
+      getSurfaces: collectChatWeatherSurfaces,
+      isSidebar: false,
+    });
+  }
+  if (!sidebarWeatherEngine) {
+    sidebarWeatherEngine = createWeatherEngine({
+      key: 'sidebar',
+      getHost: () => sidebarContainerEl?.isConnected ? sidebarContainerEl : document.querySelector(SEL.sidebarFull),
+      getScrollContainer: () => document.querySelector(SEL.leftPanel) || document.querySelector(SEL.sidebarFull),
+      getConfig: () => resolvedSidebarWeather(),
+      getSurfaces: collectSidebarWeatherSurfaces,
+      isSidebar: true,
+    });
+  }
+}
+
+function puffWeatherFromComposeBox() {
+  chatWeatherEngine?.puffComposeBox();
 }
 
 function stopWeatherEngine(removeCanvas = true) {
-  if (weatherRaf !== null) {
-    cancelAnimationFrame(weatherRaf);
-    weatherRaf = null;
-  }
-  weatherLastTs = 0;
-  if (removeCanvas) {
-    weatherParticles = [];
-    weatherDrips = [];
-    weatherSplashes = [];
-    weatherRipples = [];
-    weatherSurfaces = [];
-    weatherEffectActive = 'off';
-    weatherCachedPaths = 0;
-    weatherAvgFrameMs = 0;
-    weatherWidth = 0;
-    weatherHeight = 0;
-    weatherNeedsResize = true;
-    if (weatherResizeObserver) {
-      weatherResizeObserver.disconnect();
-      weatherResizeObserver = null;
-    }
-    if (weatherScrollTarget) {
-      weatherScrollTarget.removeEventListener('scroll', onWeatherScroll);
-      weatherScrollTarget = null;
-    }
-    if (weatherCanvas) {
-      weatherCanvas.remove();
-      weatherCanvas = null;
-      weatherCtx = null;
-    }
-  }
-}
-
-function onWeatherScroll() {
-  surfaceScanDirty = true;
+  chatWeatherEngine?.stop(removeCanvas);
+  sidebarWeatherEngine?.stop(removeCanvas);
 }
 
 function syncAtmosphere() {
-  const fx = globalSettings.weatherEffect || 'off';
-  const enabledFx = globalSettings.enabled && !globalSettings.performanceMode && (fx === 'snow' || fx === 'rain');
-  const mainEl = document.querySelector(SEL.main);
-
-  if (!enabledFx || !mainEl) {
-    stopWeatherEngine(!enabledFx || !mainEl);
-    return;
-  }
-
-  if (!weatherCanvas || !weatherCanvas.isConnected || weatherCanvas.parentElement !== mainEl) {
-    stopWeatherEngine(true);
-    weatherCanvas = document.createElement('canvas');
-    weatherCanvas.id = 'wa-theme-weather-canvas';
-    weatherCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;';
-    mainEl.appendChild(weatherCanvas);
-    weatherCtx = weatherCanvas.getContext('2d');
-    weatherNeedsResize = true;
-
-    weatherResizeObserver = new ResizeObserver(() => {
-      weatherNeedsResize = true;
-      surfaceScanDirty = true;
-    });
-    weatherResizeObserver.observe(mainEl);
-  }
-
-  const panelEl = document.querySelector(SEL.chatPanel) || mainEl;
-  if (weatherScrollTarget !== panelEl) {
-    if (weatherScrollTarget) weatherScrollTarget.removeEventListener('scroll', onWeatherScroll);
-    weatherScrollTarget = panelEl;
-    weatherScrollTarget?.addEventListener('scroll', onWeatherScroll, { passive: true });
-  }
-
-  surfaceScanDirty = true;
-
-  if (!shouldWeatherAnimate()) {
-    if (weatherRaf !== null) {
-      cancelAnimationFrame(weatherRaf);
-      weatherRaf = null;
-    }
-    weatherLastTs = 0;
-    return;
-  }
-
-  if (weatherRaf === null) {
-    weatherLastTs = 0;
-    weatherRaf = requestAnimationFrame(stepWeatherFrame);
-  }
+  ensureWeatherEngines();
+  chatWeatherEngine.sync();
+  sidebarWeatherEngine.sync();
 }
 
 // ---------------------------------------------------------------------------
 // FULL STATE APPLY, DIFFED FAST-PATH & INITIALIZATION
 // ---------------------------------------------------------------------------
 const DIFF_KEYS = {
-  weather: ['weatherEffect', 'weatherDensity', 'weatherBubbleFX', 'weatherDripRate', 'weatherSnowPile', 'performanceMode', 'pauseVideoWhenUnfocused', 'zenUiMode'],
+  weather: ['weatherEffect', 'weatherDensity', 'weatherBubbleFX', 'weatherDripRate', 'weatherSnowPile', 'sidebarWeatherEffect', 'sidebarWeatherDensity', 'sidebarWeatherCards', 'performanceMode', 'pauseVideoWhenUnfocused', 'zenUiMode'],
   bubbles: ['outBubbleColor', 'outBubbleOpacity', 'blurOutBubble', 'inBubbleColor', 'inBubbleOpacity', 'blurInBubble', 'blurIntensity', 'autoTextContrast', 'chatBgTintColor', 'chatBgTintOpacity', 'performanceMode'],
   chatWp: ['globalWallpaper', 'chatBgTintColor', 'chatBgTintOpacity', 'blurIntensity', 'performanceMode'],
   sidebarWp: ['sidebarWallpaper', 'sidebarTintColor', 'sidebarTintOpacity', 'blurSidebar', 'sidebarBlurIntensity', 'performanceMode'],
@@ -3759,6 +4531,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         await applyPerChatBackground(currentChatName);
         pendingAllBubbles = true;
         flushRenderQueue();
+        syncAtmosphere();
       }
     })().catch((e) => error('Failed to apply updated settings:', e));
   } else if (message?.type === 'PREVIEW_SETTINGS' && message.settings) {
@@ -3771,6 +4544,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const activeName = detectCurrentChatName() || currentChatName;
     openChatSettingsModal(activeName);
     sendResponse({ ok: Boolean(activeName), chatName: activeName });
+  } else if (message?.type === 'ADVANCE_SLIDESHOW') {
+    const target = message.target === 'sidebar' ? sidebarSlideshowCtrl : chatSlideshowCtrl;
+    if (!target) {
+      sendResponse({ ok: false, error: 'no active slideshow' });
+    } else {
+      target.advanceNow(message.index ?? null).then((ok) => sendResponse({ ok, state: target.getState() }));
+      return true;
+    }
   } else if (message?.type === 'RUN_DIAGNOSTIC') {
     sendResponse(window.waThemesDiagnostic());
   }

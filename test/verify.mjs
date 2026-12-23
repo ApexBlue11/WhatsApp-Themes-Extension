@@ -787,14 +787,15 @@ async function run() {
       })()
     `);
 
-    // 1c. Test Atmosphere Weather FX (Snow pile on typing pill + bubbles & drips, Rain sheen & drips, Off teardown)
+    // 1c. Test Atmosphere Weather FX v3 (Scroll-locked DOM snow caps + sidebar FX + Rain + Off teardown)
     await cdp.send('Page.bringToFront', {}, waSession);
     await waitFor(async () => evalInSession(cdp, waSession, `!document.hidden`), 2000, 'waSession foreground for weather rAF');
 
     await evalInSession(cdp, popupSession, `
       (() => {
         document.querySelector('[data-tab="fx"]').click();
-        document.querySelector('.weather-pill[data-weather="snow"]').click();
+        document.querySelector('#weatherSegGroup .weather-pill[data-weather="snow"]').click();
+        document.querySelector('#sidebarWeatherSegGroup .weather-pill[data-sb-weather="snow"]').click();
         const dripEl = document.getElementById('weatherDripRate');
         dripEl.value = '95';
         dripEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -808,30 +809,40 @@ async function run() {
     const snowDiag = await waitFor(async () => {
       const diag = await queryDiag();
       const d = diag?.weather;
-      if (!d?.running || d.effect !== 'snow' || d.trackedSurfaces < 4 || d.activeDrips < 1) return null;
-      const litPixels = await evalInSession(cdp, waSession, `
-        (() => {
-          const canvas = document.getElementById('wa-theme-weather-canvas');
-          const box = document.querySelector('[data-wa-theme-compose-box="1"]');
-          const mainEl = document.getElementById('main');
-          if (!canvas || !box || !mainEl) return 0;
-          const ctx = canvas.getContext('2d');
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const br = box.getBoundingClientRect();
-          const mr = mainEl.getBoundingClientRect();
-          const sx = Math.round(((br.left + br.width * 0.5) - mr.left) * dpr);
-          const sy = Math.max(0, Math.round((br.top - mr.top - 1) * dpr));
-          const patch = ctx.getImageData(Math.max(0, sx - 25), Math.max(0, sy - 6), 50, 10).data;
-          let count = 0;
-          for (let i = 3; i < patch.length; i += 4) if (patch[i] > 60) count++;
-          return count;
-        })()
-      `);
-      return litPixels >= 10 ? { d, litPixels } : null;
-    }, 6000, 'snow particles + compose snowdrift cap + occasional bubble drip');
-    console.log('PASS: Snowfall FX rendered canvas particles + snowdrift cap on typing box (' + snowDiag.litPixels + ' lit pixels) + bubble drip! Diag:', JSON.stringify(snowDiag.d));
-    assert.ok(snowDiag.d.cachedPaths >= 4, 'Snow caps should reuse cached Path2D geometry!');
-    assert.ok(snowDiag.d.avgFrameMs < 20, 'Weather frame loop should stay lightweight!');
+      const sb = diag?.sidebarWeather;
+      if (!d?.running || d.effect !== 'snow' || d.domCaps < 2 || d.activeDrips < 1) return null;
+      if (!sb?.running || sb.effect !== 'snow' || sb.domCaps < 1) return null;
+      return { d, sb };
+    }, 6000, 'scroll-locked DOM snow caps on chat bubbles + compose + sidebar cards + bubble drip');
+
+    // Critical anti-teleport verification: scroll conversation panel and verify cap stays pixel-locked to its bubble!
+    await evalInSession(cdp, waSession, `window.appendBurstBubbles(18)`);
+    await sleep(250);
+    const scrollLockCheck = await evalInSession(cdp, waSession, `
+      (() => {
+        const panel = document.querySelector('[data-testid="conversation-panel-body"]');
+        const cap = panel.querySelector('.wa-weather-cap[data-wa-cap="snow"]');
+        const bubble = cap?.parentElement;
+        if (!panel || !cap || !bubble) return null;
+        panel.scrollTop = 0;
+        const beforeDelta = cap.getBoundingClientRect().bottom - bubble.getBoundingClientRect().top;
+        panel.scrollTop = 180;
+        const afterDelta1 = cap.getBoundingClientRect().bottom - bubble.getBoundingClientRect().top;
+        panel.scrollTop = 420;
+        const afterDelta2 = cap.getBoundingClientRect().bottom - bubble.getBoundingClientRect().top;
+        return {
+          beforeDelta: Number(beforeDelta.toFixed(2)),
+          afterDelta1: Number(afterDelta1.toFixed(2)),
+          afterDelta2: Number(afterDelta2.toFixed(2)),
+          drift: Number(Math.max(Math.abs(afterDelta1 - beforeDelta), Math.abs(afterDelta2 - beforeDelta)).toFixed(2)),
+          scrollMoved: panel.scrollTop,
+          insideBubble: bubble.contains(cap),
+        };
+      })()
+    `);
+    assert.ok(scrollLockCheck && scrollLockCheck.insideBubble, 'Snow cap must be DOM child inside scrolling bubble!');
+    assert.ok(scrollLockCheck.drift <= 0.5, `Snow cap drifted ${scrollLockCheck.drift}px during scroll!`);
+    console.log('PASS: Scroll-locked DOM snow caps (drift=' + scrollLockCheck.drift + 'px!) + sidebar Snow FX verified!', JSON.stringify({ chat: snowDiag.d, sidebar: snowDiag.sb, scrollLockCheck }));
 
     // Verify diffed settings fast-path: changing weatherDensity ONLY triggers 'weather' scope (zero CSS/bubble repaint!)
     await evalInSession(cdp, popupSession, `
@@ -860,33 +871,136 @@ async function run() {
 
     await evalInSession(cdp, popupSession, `
       (() => {
-        document.querySelector('.weather-pill[data-weather="rain"]').click();
+        document.querySelector('#weatherSegGroup .weather-pill[data-weather="rain"]').click();
+        document.querySelector('#sidebarWeatherSegGroup .weather-pill[data-sb-weather="rain"]').click();
         document.getElementById('applyBtn').click();
       })()
     `);
     const rainDiag = await waitFor(async () => {
       const diag = await queryDiag();
       const d = diag?.weather;
-      return d?.running && d.effect === 'rain' && d.particles >= 20 && d.activeDrips >= 1 ? d : null;
-    }, 5000, 'rain particles + occasional bubble drip');
-    console.log('PASS: Rain FX active with occasional upper-bubble drips:', JSON.stringify(rainDiag));
+      const sb = diag?.sidebarWeather;
+      return d?.running && d.effect === 'rain' && d.particles >= 20 && d.activeDrips >= 1 && sb?.effect === 'rain' && sb.running ? { d, sb } : null;
+    }, 5000, 'rain particles + sidebar rain + occasional bubble drip');
+    console.log('PASS: Chat + Sidebar Rain FX active with occasional upper-bubble drips:', JSON.stringify(rainDiag));
 
     const { data: rainShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSession);
     fs.writeFileSync(path.join(SCREENSHOT_DIR, 'wa-rain-bubbles.png'), Buffer.from(rainShot, 'base64'));
 
     await evalInSession(cdp, popupSession, `
       (() => {
-        document.querySelector('.weather-pill[data-weather="off"]').click();
+        document.querySelector('#weatherSegGroup .weather-pill[data-weather="off"]').click();
+        document.querySelector('#sidebarWeatherSegGroup .weather-pill[data-sb-weather="off"]').click();
         document.getElementById('applyBtn').click();
         document.querySelector('[data-tab="theme"]').click();
       })()
     `);
     await waitFor(async () => {
       const diag = await queryDiag();
-      const hasCanvas = await evalInSession(cdp, waSession, `Boolean(document.getElementById('wa-theme-weather-canvas'))`);
-      return !hasCanvas && !diag?.weather?.running;
-    }, 3000, 'weather canvas torn down when set to Off');
-    console.log('PASS: Weather FX canvas completely removed when toggled Off!');
+      const hasAnyCanvas = await evalInSession(cdp, waSession, `Boolean(document.getElementById('wa-theme-weather-canvas') || document.getElementById('wa-theme-sidebar-weather-canvas') || document.querySelector('.wa-weather-cap'))`);
+      return !hasAnyCanvas && !diag?.weather?.running && !diag?.sidebarWeather?.running;
+    }, 3000, 'weather canvases & DOM caps torn down when set to Off');
+    console.log('PASS: Chat + Sidebar Weather FX canvases and DOM caps completely removed when toggled Off!');
+
+    // 1d. Test Global + Sidebar Slideshow (smooth dual-layer crossfade) & Per-Chat Weather FX Override (Rain vs Snow!)
+    await evalInSession(cdp, popupSession, `
+      (async () => {
+        const mkSlide = async (name, c1, c2) => {
+          const cv = new OffscreenCanvas(320, 200);
+          const ctx = cv.getContext('2d');
+          const g = ctx.createLinearGradient(0, 0, 320, 200);
+          g.addColorStop(0, c1);
+          g.addColorStop(1, c2);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 320, 200);
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText(name, 20, 110);
+          const blob = await cv.convertToBlob({ type: 'image/png' });
+          const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+          const id = 'wa_media_e2e_slide_' + name + '_' + Date.now().toString(36);
+          await chrome.storage.local.set({ [id]: { type: 'image', dataUrl, byteLength: dataUrl.length, savedAt: Date.now() } });
+          return { mediaId: id, thumb: dataUrl, name: name + '.png' };
+        };
+        const g1 = await mkSlide('G1', '#0f172a', '#06b6d4');
+        const g2 = await mkSlide('G2', '#3b0764', '#ec4899');
+        const s1 = await mkSlide('S1', '#052e16', '#10b981');
+        const s2 = await mkSlide('S2', '#172554', '#38bdf8');
+        const res = await chrome.storage.local.get(['globalSettings', 'chatWallpapers']);
+        const gs = res.globalSettings || {};
+        gs.globalWallpaper = { type: 'slideshow', slides: [g1, g2], intervalSec: 25, transitionMs: 800, order: 'sequential', blur: false, thumb: g1.thumb };
+        gs.sidebarWallpaper = { type: 'slideshow', slides: [s1, s2], intervalSec: 25, transitionMs: 900, order: 'sequential', thumb: s1.thumb };
+        gs.weatherEffect = 'snow';
+        gs.sidebarWeatherEffect = 'rain';
+        const cw = res.chatWallpapers || {};
+        cw['Bob Smith'] = { weatherEffect: 'rain', weatherDensity: 60, weatherDripRate: 50, weatherBubbleFX: true, updatedAt: Date.now() };
+        await chrome.storage.local.set({ globalSettings: gs, chatWallpapers: cw });
+        const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+        await chrome.tabs.sendMessage(tabs[0].id, { type: 'SETTINGS_UPDATED' });
+      })()
+    `);
+
+    const slideReady = await waitFor(async () => {
+      const diag = await queryDiag();
+      return diag?.chatSlideshow?.count === 2 && diag?.sidebarSlideshow?.count === 2 && diag?.chatSlideshow?.frontOpacity === '1' && diag?.sidebarSlideshow?.frontOpacity === '1' ? diag : null;
+    }, 5000, 'global + sidebar slideshows mounted').catch(async (err) => {
+      console.error('SLIDE DIAG ON TIMEOUT:', JSON.stringify(await queryDiag(), null, 2));
+      throw err;
+    });
+    assert.ok(slideReady.chatSlideshow.transitionCss.includes('opacity'), 'Chat slideshow must animate opacity crossfade!');
+    assert.ok(slideReady.sidebarSlideshow.transitionCss.includes('opacity'), 'Sidebar slideshow must animate opacity crossfade!');
+
+    // Advance both slideshows and verify smooth dual-layer swap (0 -> 1)
+    const advRes = await evalInSession(cdp, popupSession, `
+      (async () => {
+        const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+        const c = await chrome.tabs.sendMessage(tabs[0].id, { type: 'ADVANCE_SLIDESHOW', target: 'chat' });
+        const s = await chrome.tabs.sendMessage(tabs[0].id, { type: 'ADVANCE_SLIDESHOW', target: 'sidebar' });
+        return { c, s };
+      })()
+    `);
+    assert.equal(advRes.c.ok, true);
+    assert.equal(advRes.c.state.index, 1);
+    assert.equal(advRes.s.ok, true);
+    assert.equal(advRes.s.state.index, 1);
+
+    // Switch Alice (inherits global Snow) -> Bob (per-chat Rain override!) while Sidebar stays Rain!
+    await evalInSession(cdp, waSession, `window.switchTestChat('Bob Smith')`);
+    const bobFxCheck = await waitFor(async () => {
+      const diag = await queryDiag();
+      return diag?.currentChatName === 'Bob Smith' && diag?.weather?.effect === 'rain' && diag?.sidebarWeather?.effect === 'rain' ? diag : null;
+    }, 4000, 'Bob Smith per-chat Rain override + sidebar Rain');
+
+    await evalInSession(cdp, waSession, `window.switchTestChat('Alice Johnson')`);
+    const aliceFxCheck = await waitFor(async () => {
+      const diag = await queryDiag();
+      return diag?.currentChatName === 'Alice Johnson' && diag?.weather?.effect === 'snow' && diag?.sidebarWeather?.effect === 'rain' ? diag : null;
+    }, 4000, 'Alice Johnson inherits Snow while sidebar stays Rain');
+    console.log('PASS: Global + Sidebar crossfade slideshows (0->1) & per-chat FX (Alice=snow, Bob=rain, Sidebar=rain) verified!', JSON.stringify({ bobFx: bobFxCheck.weather.effect, aliceFx: aliceFxCheck.weather.effect, sidebarFx: aliceFxCheck.sidebarWeather.effect }));
+
+    // Capture Glass tab showing new Slideshow editor card + reset weather Off & clear slideshow overrides cleanly for next tests
+    await evalInSession(cdp, popupSession, `
+      (async () => {
+        const res = await chrome.storage.local.get(['globalSettings', 'chatWallpapers']);
+        const gs = res.globalSettings || {};
+        gs.weatherEffect = 'off';
+        gs.sidebarWeatherEffect = 'off';
+        delete (res.chatWallpapers || {})['Bob Smith'];
+        await chrome.storage.local.set({ globalSettings: gs, chatWallpapers: res.chatWallpapers || {} });
+        const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+        await chrome.tabs.sendMessage(tabs[0].id, { type: 'SETTINGS_UPDATED' });
+        location.reload();
+      })()
+    `);
+    await waitFor(async () => evalInSession(cdp, popupSession, `document.body.dataset.waReady === '1'`), 4000, 'popup reloaded with slideshows');
+    await evalInSession(cdp, popupSession, `document.querySelector('[data-tab="glass"]').click()`);
+    await sleep(160);
+    const { data: glassSlideShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, popupSession);
+    fs.writeFileSync(path.join(SCREENSHOT_DIR, 'popup-glass.png'), Buffer.from(glassSlideShot, 'base64'));
+    const glassOverflow = await evalInSession(cdp, popupSession, `({ sw: document.querySelector('.popup-main').scrollWidth, cw: document.querySelector('.popup-main').clientWidth })`);
+    assert.ok(glassOverflow.sw <= glassOverflow.cw, `Glass tab horizontal overflow with slideshow card: ${glassOverflow.sw} > ${glassOverflow.cw}`);
+    await evalInSession(cdp, popupSession, `document.querySelector('[data-tab="theme"]').click()`);
+    await sleep(80);
 
     // 2. Test Hide "Get WhatsApp for Windows" banner & Auto-Contrast on light lavender bubbles
     await evalInSession(cdp, popupSession, `

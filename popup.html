@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WhatsApp Themes v2</title>
+  <title>WhatsApp Themes v3</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -14,7 +14,7 @@
       <div>
         <div class="wa-title-row">
           <span class="wa-title">WA Themes</span>
-          <span class="wa-badge">v2</span>
+          <span class="wa-badge">v3</span>
           <span id="saveStatusPill" class="status-pill">Ready</span>
         </div>
       </div>
@@ -161,8 +161,9 @@
             <span id="global-wp-placeholder">None</span>
           </div>
           <div class="upload-row">
-            <button id="wa-global-btn-img" class="upload-btn" title="Choose image">📷 Img</button>
-            <button id="wa-global-btn-vid" class="upload-btn" title="Choose video">🎬 Vid</button>
+            <button id="wa-global-btn-img" class="upload-btn" title="Choose image">📷</button>
+            <button id="wa-global-btn-vid" class="upload-btn" title="Choose video">🎬</button>
+            <button id="wa-global-btn-slides" class="upload-btn" title="Edit chat slideshow">🎞</button>
             <button id="wa-global-btn-remove" class="upload-btn remove-btn" title="Clear">✕</button>
           </div>
           <input type="file" id="wa-global-file-img" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
@@ -184,8 +185,9 @@
             <span id="sidebar-wp-placeholder">None</span>
           </div>
           <div class="upload-row">
-            <button id="wa-sidebar-btn-img" class="upload-btn" title="Choose image">📷 Img</button>
-            <button id="wa-sidebar-btn-vid" class="upload-btn" title="Choose video">🎬 Vid</button>
+            <button id="wa-sidebar-btn-img" class="upload-btn" title="Choose image">📷</button>
+            <button id="wa-sidebar-btn-vid" class="upload-btn" title="Choose video">🎬</button>
+            <button id="wa-sidebar-btn-slides" class="upload-btn" title="Edit sidebar slideshow">🎞</button>
             <button id="wa-sidebar-btn-remove" class="upload-btn remove-btn" title="Clear">✕</button>
           </div>
           <input type="file" id="wa-sidebar-file-img" accept="image/jpeg,image/png,image/gif,image/webp" style="display:none">
@@ -209,6 +211,43 @@
               <button class="reset-btn" data-target="sidebarColor" data-default="#111b21" title="Reset">↺</button>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div class="card" id="slideshowEditorCard">
+        <div class="card-head">
+          <span class="card-title">🎞 Slideshow</span>
+          <div class="seg-mini" id="slideTargetTabs">
+            <button type="button" class="seg-mini-btn active" data-slide-target="global">Chat BG</button>
+            <button type="button" class="seg-mini-btn" data-slide-target="sidebar">Sidebar BG</button>
+          </div>
+        </div>
+        <div class="upload-row">
+          <button id="slideAddImgsBtn" class="upload-btn" type="button">➕ Images (max 30)</button>
+          <button id="slideAddFolderBtn" class="upload-btn" type="button">📁 Folder</button>
+          <button id="slideClearBtn" class="upload-btn remove-btn" type="button" title="Clear slideshow">Clear</button>
+        </div>
+        <input type="file" id="slideFilesInput" accept="image/jpeg,image/png,image/gif,image/webp" multiple style="display:none">
+        <input type="file" id="slideFolderInput" webkitdirectory directory multiple style="display:none">
+
+        <div class="slide-controls-grid">
+          <div class="compact-row">
+            <span class="sub-hint">Every</span>
+            <input type="range" id="slideIntervalSec" min="3" max="300" value="15" step="1">
+            <span class="range-label"><span id="slideIntervalVal">15</span>s</span>
+          </div>
+          <div class="compact-row">
+            <span class="sub-hint">Fade</span>
+            <input type="range" id="slideFadeMs" min="300" max="3000" value="1200" step="100">
+            <span class="range-label"><span id="slideFadeVal">1.2</span>s</span>
+          </div>
+        </div>
+        <div class="compact-row" style="margin-top:5px;">
+          <label class="check-mini"><input type="checkbox" id="slideShuffleChk"><span>Shuffle order</span></label>
+          <span id="slideCountBadge" class="sub-hint">0/30 images</span>
+        </div>
+        <div id="slideThumbStrip" class="slide-thumb-strip">
+          <span class="slide-empty">Select multiple images or a folder to enable smooth crossfade.</span>
         </div>
       </div>
 
@@ -423,6 +462,36 @@
           <label for="weatherDripRate">Bubble drip rate <span class="sub-hint">(occasional)</span></label>
           <input type="range" id="weatherDripRate" min="0" max="100" value="25" step="5">
           <span class="range-label"><span id="weatherDripRateVal">25</span>%</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">Sidebar FX</span>
+          <select id="sidebarWeatherEffect" class="select-hidden" aria-label="Sidebar weather effect">
+            <option value="inherit">Inherit</option>
+            <option value="off">Off</option>
+            <option value="snow">Snow</option>
+            <option value="rain">Rain</option>
+          </select>
+        </div>
+        <div class="weather-seg-4" id="sidebarWeatherSegGroup">
+          <button type="button" class="weather-pill active" data-sb-weather="inherit">Inherit</button>
+          <button type="button" class="weather-pill" data-sb-weather="off">Off</button>
+          <button type="button" class="weather-pill" data-sb-weather="snow">❄️ Snow</button>
+          <button type="button" class="weather-pill" data-sb-weather="rain">🌧️ Rain</button>
+        </div>
+        <div class="row" style="margin-top:7px;">
+          <label for="sidebarWeatherDensity">Sidebar intensity</label>
+          <input type="range" id="sidebarWeatherDensity" min="10" max="100" value="35" step="1">
+          <span class="range-label"><span id="sidebarWeatherDensityVal">35</span>%</span>
+        </div>
+        <div class="row">
+          <label for="sidebarWeatherCards">Chat card snow &amp; rain rims</label>
+          <label class="toggle small">
+            <input type="checkbox" id="sidebarWeatherCards" checked>
+            <span class="toggle-slider"></span>
+          </label>
         </div>
       </div>
 

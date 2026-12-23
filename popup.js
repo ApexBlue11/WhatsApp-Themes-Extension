@@ -10,6 +10,7 @@ let activeTabId = null;
 
 const replacedMediaIds = new Set();
 const urlManager = createSlotUrlManager();
+let activeSlideTarget = "global"; // "global" | "sidebar"
 
 let autoSaveTimer = null;
 let previewThrottleTimer = null;
@@ -162,6 +163,10 @@ async function renderSettings() {
   chk("weatherBubbleFX", s.weatherBubbleFX !== false);
   rng("weatherDripRate", s.weatherDripRate ?? 25, "weatherDripRateVal");
   syncWeatherPillsUI(s.weatherEffect || "off");
+  val("sidebarWeatherEffect", s.sidebarWeatherEffect || "inherit");
+  rng("sidebarWeatherDensity", s.sidebarWeatherDensity ?? 35, "sidebarWeatherDensityVal");
+  chk("sidebarWeatherCards", s.sidebarWeatherCards !== false);
+  syncSidebarWeatherPillsUI(s.sidebarWeatherEffect || "inherit");
   chk("pauseVideoWhenHidden", s.pauseVideoWhenHidden !== false);
   chk("pauseVideoWhenUnfocused", Boolean(s.pauseVideoWhenUnfocused));
   chk("performanceMode", Boolean(s.performanceMode));
@@ -170,6 +175,7 @@ async function renderSettings() {
   updateAllSliderFills();
   updateMiniChatPreview();
   highlightMatchingPreset();
+  renderSlideshowEditor();
 
   await Promise.all([
     renderWallpaperPreview("global-wp-preview", "global-wp-placeholder", "previewGlobal", s.globalWallpaper),
@@ -180,6 +186,22 @@ async function renderSettings() {
 async function renderWallpaperPreview(previewId, placeholderId, slot, wp) {
   const el = g(previewId);
   if (!el) return;
+  if (wp?.type === "slideshow" && Array.isArray(wp.slides) && wp.slides.length > 0) {
+    urlManager.revokeSlot(slot);
+    el.innerHTML = "";
+    const first = wp.slides[0];
+    if (first?.thumb) {
+      const img = document.createElement("img");
+      img.src = first.thumb;
+      el.appendChild(img);
+    }
+    const badge = document.createElement("span");
+    badge.style.cssText = "position:absolute;bottom:3px;right:4px;font-size:9px;font-weight:700;padding:1px 5px;border-radius:99px;background:rgba(0,0,0,0.72);color:#00d9ab;";
+    badge.textContent = `🎞 ${wp.slides.length}`;
+    el.style.position = "relative";
+    el.appendChild(badge);
+    return;
+  }
   if (!wp || (!wp.mediaId && !wp.data)) {
     urlManager.revokeSlot(slot);
     el.innerHTML = `<span id="${placeholderId}">No wallpaper set</span>`;
@@ -329,6 +351,9 @@ function readSettingsFromUI() {
     weatherSnowPile: parseInt(getVal("weatherSnowPile"), 10),
     weatherBubbleFX: getBool("weatherBubbleFX"),
     weatherDripRate: parseInt(getVal("weatherDripRate"), 10),
+    sidebarWeatherEffect: getVal("sidebarWeatherEffect") || "inherit",
+    sidebarWeatherDensity: parseInt(getVal("sidebarWeatherDensity"), 10),
+    sidebarWeatherCards: getBool("sidebarWeatherCards"),
     pauseVideoWhenHidden: getBool("pauseVideoWhenHidden"),
     pauseVideoWhenUnfocused: getBool("pauseVideoWhenUnfocused"),
     performanceMode: getBool("performanceMode"),
@@ -434,9 +459,147 @@ async function applyPreset(presetKey) {
 // TABS & LISTENERS
 // ---------------------------------------------------------------------------
 function syncWeatherPillsUI(effectVal) {
-  document.querySelectorAll(".weather-pill").forEach((btn) => {
+  document.querySelectorAll("#weatherSegGroup .weather-pill").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.weather === effectVal);
   });
+}
+
+function syncSidebarWeatherPillsUI(effectVal) {
+  document.querySelectorAll("#sidebarWeatherSegGroup .weather-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.sbWeather === effectVal);
+  });
+}
+
+function getWpKeyForSlideTarget(target = activeSlideTarget) {
+  return target === "sidebar" ? "sidebarWallpaper" : "globalWallpaper";
+}
+
+function collectWpMediaIds(wp) {
+  const ids = [];
+  if (!wp) return ids;
+  if (wp.mediaId) ids.push(wp.mediaId);
+  if (Array.isArray(wp.slides)) {
+    for (const sl of wp.slides) if (sl?.mediaId) ids.push(sl.mediaId);
+  }
+  return ids;
+}
+
+function renderSlideshowEditor() {
+  document.querySelectorAll("[data-slide-target]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.slideTarget === activeSlideTarget);
+  });
+  const wp = settings[getWpKeyForSlideTarget()];
+  const isSlideshow = wp?.type === "slideshow" && Array.isArray(wp.slides);
+  const slides = isSlideshow ? wp.slides : [];
+  const cfg = normalizeSlideshowConfig(isSlideshow ? wp : {});
+
+  rng("slideIntervalSec", cfg.intervalSec, "slideIntervalVal");
+  val("slideFadeMs", cfg.transitionMs);
+  if (g("slideFadeVal")) g("slideFadeVal").textContent = (cfg.transitionMs / 1000).toFixed(1);
+  chk("slideShuffleChk", cfg.order === "shuffle");
+  updateSliderFill(g("slideIntervalSec"));
+  updateSliderFill(g("slideFadeMs"));
+  if (g("slideCountBadge")) g("slideCountBadge").textContent = `${slides.length}/${WA_SLIDESHOW_MAX_IMAGES} images`;
+
+  const strip = g("slideThumbStrip");
+  if (!strip) return;
+  if (!slides.length) {
+    strip.innerHTML = `<span class="slide-empty">No ${activeSlideTarget === "sidebar" ? "sidebar" : "chat"} slideshow images yet. Add up to ${WA_SLIDESHOW_MAX_IMAGES} images or a folder.</span>`;
+    return;
+  }
+  strip.innerHTML = "";
+  slides.forEach((sl, idx) => {
+    const item = document.createElement("div");
+    item.className = "slide-thumb-item";
+    if (sl.thumb) {
+      const img = document.createElement("img");
+      img.src = sl.thumb;
+      img.title = sl.name || `Slide ${idx + 1}`;
+      item.appendChild(img);
+    }
+    const del = document.createElement("button");
+    del.className = "slide-thumb-del";
+    del.title = "Remove slide";
+    del.textContent = "✕";
+    del.addEventListener("click", async () => {
+      const wpKey = getWpKeyForSlideTarget();
+      const cur = settings[wpKey];
+      if (!cur || cur.type !== "slideshow") return;
+      const [removed] = cur.slides.splice(idx, 1);
+      if (removed?.mediaId) replacedMediaIds.add(removed.mediaId);
+      if (!cur.slides.length) settings[wpKey] = null;
+      await renderSettings();
+      await applyAndNotify();
+    });
+    item.appendChild(del);
+    strip.appendChild(item);
+  });
+}
+
+async function handlePopupSlideshowBatch(files) {
+  if (!files || !files.length) return;
+  const wpKey = getWpKeyForSlideTarget();
+  const isSidebar = activeSlideTarget === "sidebar";
+  const cur = settings[wpKey];
+  const existingSlides = cur?.type === "slideshow" && Array.isArray(cur.slides) ? cur.slides : [];
+  const badge = g("slideCountBadge");
+  if (badge) badge.textContent = "Optimizing…";
+  setStatusPill("Importing…", "preview");
+
+  try {
+    const res = await processSlideshowBatch(files, {
+      scope: isSidebar ? "sbslide" : "gslide",
+      existingCount: existingSlides.length,
+      onProgress: (c, t) => { if (badge) badge.textContent = `Optimizing ${c}/${t}…`; },
+      saveToStorage: true,
+    });
+    if (!res.slides.length) {
+      setStatusPill(res.skippedLimit > 0 ? `Max ${WA_SLIDESHOW_MAX_IMAGES} reached` : "No images found", "error");
+      renderSlideshowEditor();
+      return;
+    }
+
+    if (cur && cur.type !== "slideshow" && cur.mediaId) {
+      replacedMediaIds.add(cur.mediaId);
+    }
+    const cfg = normalizeSlideshowConfig({
+      intervalSec: parseInt(getVal("slideIntervalSec"), 10) || 15,
+      transitionMs: parseInt(getVal("slideFadeMs"), 10) || 1200,
+      order: getBool("slideShuffleChk") ? "shuffle" : "sequential",
+    });
+
+    settings[wpKey] = {
+      type: "slideshow",
+      slides: [...existingSlides, ...res.slides],
+      intervalSec: cfg.intervalSec,
+      transitionMs: cfg.transitionMs,
+      order: cfg.order,
+      ...(isSidebar ? {} : { blur: getBool("globalWpBlur") }),
+      thumb: existingSlides[0]?.thumb || res.slides[0]?.thumb || null,
+    };
+
+    await renderSettings();
+    await applyAndNotify();
+    setStatusPill(`Added ${res.slides.length} slide(s)${res.skippedLimit ? ` (cap ${WA_SLIDESHOW_MAX_IMAGES})` : ""}`, "saved");
+  } catch (e) {
+    waError("Slideshow batch import failed:", e);
+    setStatusPill("Import failed", "error");
+    renderSlideshowEditor();
+  }
+}
+
+function updateActiveSlideshowConfig() {
+  const wpKey = getWpKeyForSlideTarget();
+  const cur = settings[wpKey];
+  if (!cur || cur.type !== "slideshow") return;
+  cur.intervalSec = parseInt(getVal("slideIntervalSec"), 10) || 15;
+  cur.transitionMs = parseInt(getVal("slideFadeMs"), 10) || 1200;
+  cur.order = getBool("slideShuffleChk") ? "shuffle" : "sequential";
+  if (settings.livePreview) {
+    setStatusPill("Previewing…", "preview");
+    scheduleLivePreview();
+  }
+  scheduleAutoSave();
 }
 
 function setupTabs() {
@@ -479,12 +642,30 @@ function setupTabs() {
   });
 
   // Segmented weather switcher inside FX tab
-  document.querySelectorAll(".weather-pill").forEach((btn) => {
+  document.querySelectorAll("#weatherSegGroup .weather-pill").forEach((btn) => {
     btn.addEventListener("click", () => {
       const fx = btn.dataset.weather || "off";
       val("weatherEffect", fx);
       syncWeatherPillsUI(fx);
       onSettingInputChanged();
+    });
+  });
+
+  // Segmented sidebar weather switcher inside FX tab
+  document.querySelectorAll("#sidebarWeatherSegGroup .weather-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fx = btn.dataset.sbWeather || "inherit";
+      val("sidebarWeatherEffect", fx);
+      syncSidebarWeatherPillsUI(fx);
+      onSettingInputChanged();
+    });
+  });
+
+  // Slideshow target switcher (Chat BG vs Sidebar BG)
+  document.querySelectorAll("[data-slide-target]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeSlideTarget = btn.dataset.slideTarget === "sidebar" ? "sidebar" : "global";
+      renderSlideshowEditor();
     });
   });
 }
@@ -513,6 +694,7 @@ function setupListeners() {
     ["weatherDensity", "weatherDensityVal"],
     ["weatherSnowPile", "weatherSnowPileVal"],
     ["weatherDripRate", "weatherDripRateVal"],
+    ["sidebarWeatherDensity", "sidebarWeatherDensityVal"],
   ];
   for (const [rangeId, labelId] of rangePairs) {
     const el = g(rangeId);
@@ -532,6 +714,7 @@ function setupListeners() {
     "floatingCards", "zenUiMode", "hideGetAppBanner",
     "livePreview", "chatAnimations", "startupAnimation",
     "weatherEffect", "weatherBubbleFX",
+    "sidebarWeatherEffect", "sidebarWeatherCards",
     "pauseVideoWhenHidden", "pauseVideoWhenUnfocused", "performanceMode",
   ];
   for (const id of instantIds) {
@@ -558,6 +741,11 @@ function setupListeners() {
   // Global wallpaper upload/remove
   g("wa-global-btn-img").addEventListener("click", () => g("wa-global-file-img").click());
   g("wa-global-btn-vid").addEventListener("click", () => g("wa-global-file-vid").click());
+  g("wa-global-btn-slides")?.addEventListener("click", () => {
+    activeSlideTarget = "global";
+    renderSlideshowEditor();
+    g("slideshowEditorCard")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
   g("wa-global-file-img").addEventListener("change", (e) => handlePopupUpload("global", "image", e.target));
   g("wa-global-file-vid").addEventListener("change", (e) => handlePopupUpload("global", "video", e.target));
   g("wa-global-btn-remove").addEventListener("click", () => handlePopupRemoveWp("global"));
@@ -565,9 +753,38 @@ function setupListeners() {
   // Sidebar wallpaper upload/remove
   g("wa-sidebar-btn-img").addEventListener("click", () => g("wa-sidebar-file-img").click());
   g("wa-sidebar-btn-vid").addEventListener("click", () => g("wa-sidebar-file-vid").click());
+  g("wa-sidebar-btn-slides")?.addEventListener("click", () => {
+    activeSlideTarget = "sidebar";
+    renderSlideshowEditor();
+    g("slideshowEditorCard")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
   g("wa-sidebar-file-img").addEventListener("change", (e) => handlePopupUpload("sidebar", "image", e.target));
   g("wa-sidebar-file-vid").addEventListener("change", (e) => handlePopupUpload("sidebar", "video", e.target));
   g("wa-sidebar-btn-remove").addEventListener("click", () => handlePopupRemoveWp("sidebar"));
+
+  // Slideshow controls
+  g("slideAddImgsBtn")?.addEventListener("click", () => g("slideFilesInput").click());
+  g("slideAddFolderBtn")?.addEventListener("click", () => g("slideFolderInput").click());
+  g("slideFilesInput")?.addEventListener("change", (e) => { handlePopupSlideshowBatch(e.target.files); e.target.value = ""; });
+  g("slideFolderInput")?.addEventListener("change", (e) => { handlePopupSlideshowBatch(e.target.files); e.target.value = ""; });
+  g("slideClearBtn")?.addEventListener("click", async () => {
+    const wpKey = getWpKeyForSlideTarget();
+    for (const id of collectWpMediaIds(settings[wpKey])) replacedMediaIds.add(id);
+    settings[wpKey] = null;
+    await renderSettings();
+    await applyAndNotify();
+  });
+  g("slideIntervalSec")?.addEventListener("input", () => {
+    if (g("slideIntervalVal")) g("slideIntervalVal").textContent = g("slideIntervalSec").value;
+    updateSliderFill(g("slideIntervalSec"));
+    updateActiveSlideshowConfig();
+  });
+  g("slideFadeMs")?.addEventListener("input", () => {
+    if (g("slideFadeVal")) g("slideFadeVal").textContent = (Number(g("slideFadeMs").value) / 1000).toFixed(1);
+    updateSliderFill(g("slideFadeMs"));
+    updateActiveSlideshowConfig();
+  });
+  g("slideShuffleChk")?.addEventListener("change", updateActiveSlideshowConfig);
 
   // One-click Sidebar Glass helper
   g("glassifySidebarBtn").addEventListener("click", async () => {
@@ -615,11 +832,11 @@ function setupListeners() {
   g("revertBtn").addEventListener("click", async () => {
     if (!initialSettingsSnapshot) return;
     clearTimeout(autoSaveTimer);
-    if (settings.globalWallpaper?.mediaId && settings.globalWallpaper.mediaId !== initialSettingsSnapshot.globalWallpaper?.mediaId) {
-      replacedMediaIds.add(settings.globalWallpaper.mediaId);
+    for (const id of collectWpMediaIds(settings.globalWallpaper)) {
+      if (!collectWpMediaIds(initialSettingsSnapshot.globalWallpaper).includes(id)) replacedMediaIds.add(id);
     }
-    if (settings.sidebarWallpaper?.mediaId && settings.sidebarWallpaper.mediaId !== initialSettingsSnapshot.sidebarWallpaper?.mediaId) {
-      replacedMediaIds.add(settings.sidebarWallpaper.mediaId);
+    for (const id of collectWpMediaIds(settings.sidebarWallpaper)) {
+      if (!collectWpMediaIds(initialSettingsSnapshot.sidebarWallpaper).includes(id)) replacedMediaIds.add(id);
     }
     settings = mergeDefaults(JSON.parse(JSON.stringify(initialSettingsSnapshot)));
     await renderSettings();
@@ -629,26 +846,9 @@ function setupListeners() {
   });
   g("resetAllBtn").addEventListener("click", async () => {
     clearTimeout(autoSaveTimer);
-    if (settings.globalWallpaper?.mediaId) replacedMediaIds.add(settings.globalWallpaper.mediaId);
-    if (settings.sidebarWallpaper?.mediaId) replacedMediaIds.add(settings.sidebarWallpaper.mediaId);
+    for (const id of collectWpMediaIds(settings.globalWallpaper)) replacedMediaIds.add(id);
+    for (const id of collectWpMediaIds(settings.sidebarWallpaper)) replacedMediaIds.add(id);
     settings = mergeDefaults();
-    await renderSettings();
-    await applyAndNotify();
-  });
-
-  // One-click 0% transparent structural bars
-  g("zeroBarsBtn")?.addEventListener("click", async () => {
-    settings = mergeDefaults({
-      ...settings,
-      navStripOpacity: 0,
-      navStripBlur: 0,
-      chatlistHeaderOpacity: 0,
-      chatlistHeaderBlur: 0,
-      convHeaderOpacity: 0,
-      convHeaderBlur: 0,
-      composeFooterOpacity: 0,
-      composeFooterBlur: 0,
-    });
     await renderSettings();
     await applyAndNotify();
   });
@@ -699,8 +899,9 @@ async function handlePopupUpload(target, kind, inputEl) {
     const mediaId = generateMediaId(target);
     await saveMediaPayload(mediaId, processed);
 
-    const oldMediaId = isGlobal ? settings.globalWallpaper?.mediaId : settings.sidebarWallpaper?.mediaId;
-    if (oldMediaId) replacedMediaIds.add(oldMediaId);
+    for (const id of collectWpMediaIds(isGlobal ? settings.globalWallpaper : settings.sidebarWallpaper)) {
+      replacedMediaIds.add(id);
+    }
 
     if (isGlobal) {
       settings.globalWallpaper = {
@@ -732,8 +933,9 @@ async function handlePopupUpload(target, kind, inputEl) {
 
 async function handlePopupRemoveWp(target) {
   const isGlobal = target === "global";
-  const oldMediaId = isGlobal ? settings.globalWallpaper?.mediaId : settings.sidebarWallpaper?.mediaId;
-  if (oldMediaId) replacedMediaIds.add(oldMediaId);
+  for (const id of collectWpMediaIds(isGlobal ? settings.globalWallpaper : settings.sidebarWallpaper)) {
+    replacedMediaIds.add(id);
+  }
 
   if (isGlobal) {
     settings.globalWallpaper = null;
@@ -742,6 +944,7 @@ async function handlePopupRemoveWp(target) {
     settings.sidebarWallpaper = null;
     await renderWallpaperPreview("sidebar-wp-preview", "sidebar-wp-placeholder", "previewSidebar", null);
   }
+  renderSlideshowEditor();
   await applyAndNotify();
 }
 
@@ -802,18 +1005,24 @@ function renderChatList() {
     const header = document.createElement("div");
     header.className = "chat-item-header";
 
-    const hasWp = Boolean(cs.wallpaperType && (cs.wallpaperMediaId || cs.wallpaperData));
+    const hasWp = Boolean(
+      (cs.wallpaperType === "slideshow" && Array.isArray(cs.wallpaperSlides) && cs.wallpaperSlides.length > 0) ||
+      ((cs.wallpaperType === "image" || cs.wallpaperType === "video") && (cs.wallpaperMediaId || cs.wallpaperData))
+    );
     let thumb;
     if (hasWp && cs.wallpaperThumb) {
       thumb = document.createElement("img");
       thumb.src = cs.wallpaperThumb;
+    } else if (hasWp && cs.wallpaperType === "slideshow" && cs.wallpaperSlides?.[0]?.thumb) {
+      thumb = document.createElement("img");
+      thumb.src = cs.wallpaperSlides[0].thumb;
     } else if (hasWp && cs.wallpaperType === "image" && cs.wallpaperData) {
       thumb = document.createElement("img");
       thumb.src = cs.wallpaperData;
     } else {
       thumb = document.createElement("div");
       thumb.style.cssText = "display:flex;align-items:center;justify-content:center;font-size:17px;";
-      thumb.textContent = hasWp ? (cs.wallpaperType === "video" ? "🎬" : "📷") : "💬";
+      thumb.textContent = hasWp ? (cs.wallpaperType === "video" ? "🎬" : cs.wallpaperType === "slideshow" ? "🎞" : "📷") : "💬";
     }
     thumb.className = "chat-item-thumb";
 
@@ -838,12 +1047,17 @@ function renderChatList() {
     del.title = "Delete all settings for this chat";
     del.textContent = "✕";
     del.addEventListener("click", async () => {
-      const oldMediaId = chatSettings[chatName]?.wallpaperMediaId;
+      const removedIds = [];
+      if (chatSettings[chatName]?.wallpaperMediaId) removedIds.push(chatSettings[chatName].wallpaperMediaId);
+      if (Array.isArray(chatSettings[chatName]?.wallpaperSlides)) {
+        for (const sl of chatSettings[chatName].wallpaperSlides) if (sl?.mediaId) removedIds.push(sl.mediaId);
+      }
       delete chatSettings[chatName];
       await saveChatSettings();
-      if (oldMediaId) {
+      if (removedIds.length) {
         const refs = collectReferencedMediaIds(settings, chatSettings);
-        if (!refs.has(oldMediaId)) await deleteMediaKeys([oldMediaId]);
+        const unused = removedIds.filter((id) => !refs.has(id));
+        if (unused.length) await deleteMediaKeys(unused);
       }
       await notifyWhatsAppTabs({ type: "SETTINGS_UPDATED" });
       renderChatList();
@@ -858,7 +1072,17 @@ function renderChatList() {
     if (hasWp) {
       const t = document.createElement("span");
       t.className = "tag wp";
-      t.textContent = cs.wallpaperType === "video" ? "🎬 Video WP" : "📷 Image WP";
+      t.textContent = cs.wallpaperType === "video"
+        ? "🎬 Video WP"
+        : cs.wallpaperType === "slideshow"
+          ? `🎞 ${cs.wallpaperSlides?.length || 0} slides`
+          : "📷 Image WP";
+      tags.appendChild(t);
+    }
+    if (cs.weatherEffect && cs.weatherEffect !== "inherit") {
+      const t = document.createElement("span");
+      t.className = "tag fx";
+      t.textContent = cs.weatherEffect === "snow" ? "❄️ Snow" : cs.weatherEffect === "rain" ? "🌧️ Rain" : "FX Off";
       tags.appendChild(t);
     }
     if (cs.wallpaperBlur) {

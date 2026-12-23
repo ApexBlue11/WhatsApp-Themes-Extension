@@ -3,8 +3,9 @@
 // Keep this file free of top-level window/document references so it runs in all MV3 contexts.
 
 const WA_DEBUG = false;
-const WA_STORAGE_VERSION = 2;
+const WA_STORAGE_VERSION = 3;
 const WA_MEDIA_PREFIX = "wa_media_";
+const WA_SLIDESHOW_MAX_IMAGES = 30;
 
 function waLog(...args) {
   if (WA_DEBUG) console.log("[WA Themes]", ...args);
@@ -73,6 +74,9 @@ const WA_DEFAULTS = {
   weatherBubbleFX:         true,
   weatherDripRate:         25,
   weatherSnowPile:         65,
+  sidebarWeatherEffect:    "inherit",
+  sidebarWeatherDensity:   35,
+  sidebarWeatherCards:     true,
   hideGetAppBanner:        false,
   pauseVideoWhenHidden:    true,
   pauseVideoWhenUnfocused: false,
@@ -293,6 +297,7 @@ function computeContrastMode(bubbleHex, opacityPct = 100, backdropHex = "#101820
 
 const VALID_STARTUP_MODES = new Set(["aurora", "minimal", "off"]);
 const VALID_WEATHER_MODES = new Set(["off", "snow", "rain"]);
+const VALID_SIDEBAR_WEATHER_MODES = new Set(["inherit", "off", "snow", "rain"]);
 const SAFE_FONT_RE = /^[a-zA-Z0-9\s,'"-]{0,80}$/;
 
 /**
@@ -318,11 +323,13 @@ function sanitizeThemeSettings(raw) {
     sidebarBlurIntensity: [2, 30], chatCardOpacity: [0, 100],
     chatCardBlurIntensity: [2, 20], weatherDensity: [10, 100],
     weatherDripRate: [0, 100], weatherSnowPile: [10, 100],
+    sidebarWeatherDensity: [10, 100],
   };
   const boolKeys = new Set([
     "enabled", "blurOutBubble", "blurInBubble", "hideTranslucentTails",
     "blurSidebar", "chatCardBlur", "floatingCards", "glassRim",
     "autoTextContrast", "zenUiMode", "chatAnimations", "weatherBubbleFX",
+    "sidebarWeatherCards",
     "hideGetAppBanner", "pauseVideoWhenHidden", "pauseVideoWhenUnfocused",
     "performanceMode", "livePreview",
   ]);
@@ -343,6 +350,8 @@ function sanitizeThemeSettings(raw) {
       out[k] = VALID_STARTUP_MODES.has(v) ? v : WA_DEFAULTS.startupAnimation;
     } else if (k === "weatherEffect") {
       out[k] = VALID_WEATHER_MODES.has(v) ? v : WA_DEFAULTS.weatherEffect;
+    } else if (k === "sidebarWeatherEffect") {
+      out[k] = VALID_SIDEBAR_WEATHER_MODES.has(v) ? v : WA_DEFAULTS.sidebarWeatherEffect;
     }
   }
   return out;
@@ -696,16 +705,97 @@ async function deleteMediaKeys(mediaIds) {
 
 function collectReferencedMediaIds(globalSettingsObj, chatSettingsMap) {
   const ids = new Set();
-  if (globalSettingsObj?.globalWallpaper?.mediaId) {
-    ids.add(globalSettingsObj.globalWallpaper.mediaId);
-  }
-  if (globalSettingsObj?.sidebarWallpaper?.mediaId) {
-    ids.add(globalSettingsObj.sidebarWallpaper.mediaId);
-  }
+  const addWp = (wp) => {
+    if (!wp || typeof wp !== "object") return;
+    if (wp.mediaId) ids.add(wp.mediaId);
+    if (Array.isArray(wp.slides)) {
+      for (const sl of wp.slides) {
+        if (sl?.mediaId) ids.add(sl.mediaId);
+      }
+    }
+  };
+  addWp(globalSettingsObj?.globalWallpaper);
+  addWp(globalSettingsObj?.sidebarWallpaper);
   for (const cs of Object.values(chatSettingsMap || {})) {
     if (cs?.wallpaperMediaId) ids.add(cs.wallpaperMediaId);
+    if (Array.isArray(cs?.wallpaperSlides)) {
+      for (const sl of cs.wallpaperSlides) {
+        if (sl?.mediaId) ids.add(sl.mediaId);
+      }
+    }
   }
   return ids;
+}
+
+const SLIDESHOW_IMAGE_MIME_RE = /^image\/(jpeg|jpg|png|webp|gif)$/i;
+const SLIDESHOW_IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif)$/i;
+
+function normalizeSlideshowConfig(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const intervalSec = Math.round(clamp(src.intervalSec ?? 15, 3, 600));
+  const transitionMs = Math.round(clamp(src.transitionMs ?? 1200, 300, 3000));
+  const order = src.order === "shuffle" ? "shuffle" : "sequential";
+  return { intervalSec, transitionMs, order };
+}
+
+function filterAndSortSlideshowFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => {
+    if (!f || !f.size) return false;
+    if (f.type && SLIDESHOW_IMAGE_MIME_RE.test(f.type)) return true;
+    return SLIDESHOW_IMAGE_EXT_RE.test(f.name || "");
+  });
+  files.sort((a, b) =>
+    String(a.webkitRelativePath || a.name || "").localeCompare(
+      String(b.webkitRelativePath || b.name || ""),
+      undefined,
+      { numeric: true, sensitivity: "base" }
+    )
+  );
+  return files;
+}
+
+/**
+ * Optimizes a batch of selected or folder images for a slideshow (up to WA_SLIDESHOW_MAX_IMAGES),
+ * compressing large files to WebP (max 1920px, q=0.84) with 96px thumbnails so 30 images stay lean.
+ */
+async function processSlideshowBatch(fileList, { scope = "slide", existingCount = 0, onProgress = null, saveToStorage = true } = {}) {
+  const sorted = filterAndSortSlideshowFiles(fileList);
+  const remaining = Math.max(0, WA_SLIDESHOW_MAX_IMAGES - existingCount);
+  const accepted = sorted.slice(0, remaining);
+  const skippedLimit = Math.max(0, sorted.length - accepted.length);
+  const slides = [];
+  let totalBytes = 0;
+
+  for (let i = 0; i < accepted.length; i++) {
+    const file = accepted[i];
+    if (typeof onProgress === "function") onProgress(i + 1, accepted.length, file.name);
+    const opt = await optimizeImageFile(file, { maxDim: 1920, quality: 0.84, thumbSize: 96 });
+    totalBytes += opt.byteLength || file.size || 0;
+    if (saveToStorage) {
+      const mediaId = generateMediaId(scope);
+      await saveMediaPayload(mediaId, {
+        type: "image",
+        dataUrl: opt.dataUrl,
+        posterDataUrl: null,
+        byteLength: opt.byteLength,
+      });
+      slides.push({
+        mediaId,
+        thumb: opt.thumbDataUrl || null,
+        name: file.name || `Slide ${existingCount + i + 1}`,
+      });
+    } else {
+      slides.push({
+        mediaId: null,
+        dataUrl: opt.dataUrl,
+        thumb: opt.thumbDataUrl || null,
+        byteLength: opt.byteLength,
+        name: file.name || `Slide ${existingCount + i + 1}`,
+      });
+    }
+  }
+
+  return { slides, totalFound: sorted.length, skippedLimit, totalBytes };
 }
 
 async function getAllStorageKeys() {
@@ -858,7 +948,7 @@ async function migrateLegacyStorageIfNeeded() {
  * Keeps up to `maxCache` recent Blob URLs warm in RAM so switching back to a
  * chat with a video wallpaper never re-reads storage or re-decodes base64.
  */
-function createSlotUrlManager(maxCache = 10) {
+function createSlotUrlManager(maxCache = 24) {
   const slots = new Map(); // slot -> cacheKey
   const cache = new Map(); // cacheKey -> { url, posterDataUrl }
   const inflight = new Map(); // cacheKey -> Promise<{ url, posterDataUrl }>
