@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WA Studio</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="pop">
+    <header class="pop-hd">
+      <div class="brand">
+        <div class="logo">W</div>
+        <div>
+          <div class="brand-name">WA Studio</div>
+          <div class="brand-sub" id="chatLabel">Ready</div>
+        </div>
+      </div>
+      <label class="switch" title="Enable / disable WA Studio">
+        <input type="checkbox" id="masterToggle" checked />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="sec">
+      <div class="sec-lbl">Favorite Scenes</div>
+      <div class="grid-4" id="sceneGrid"></div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-lbl">Atmosphere FX</div>
+      <div class="grid-3" id="fxGrid"></div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-lbl">Quick Toggles</div>
+      <div class="grid-3">
+        <button class="toggle-chip" id="btnPrivacy">Privacy</button>
+        <button class="toggle-chip" id="btnFocus">Focus</button>
+        <button class="toggle-chip" id="btnChameleon">Chameleon</button>
+      </div>
+    </section>
+
+    <section class="res-pill" id="resPill">
+      <span class="dot"></span>
+      <span id="resText">Checking resources…</span>
+    </section>
+
+    <footer class="pop-ft">
+      <button class="ghost-btn" id="btnPalette">Ctrl+K</button>
+      <button class="ghost-btn" id="btnInspect">Inspect</button>
+      <button class="primary-btn" id="btnOpenStudio">Open Studio</button>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

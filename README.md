@@ -1,116 +1,99 @@
-# WhatsApp Themes v3.3
+# WA Studio (v2.0.0)
 
-> **High-performance glassmorphism themes, Antigravity Zen UI, multi-image crossfade slideshows (global, per-chat & sidebar), smart full-bleed auto-trim bar cropping & zoom, scroll-locked Snow/Rain/Sakura Weather FX (per-chat & sidebar), live resource monitor, startup splash, and instant-cached video wallpapers for WhatsApp Web.**
+Next-generation **greenfield Chrome MV3 rewrite** of *WhatsApp Themes Extension* — built from scratch in modular TypeScript with esbuild, binary `OPFS` + `IndexedDB` media storage, an off-thread `OffscreenCanvas` **WebGL2** FX worker, a persistent **Side Panel Studio**, **Chameleon Mode** wallpaper-driven auto-theming, procedural compose-bar atmospheres, **Point & Paint**, and a `Ctrl+K` Command Palette.
 
-[![Download ZIP](https://img.shields.io/badge/Download-ZIP-orange?style=for-the-badge&logo=github)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/archive/refs/heads/main.zip)
-[![Download Installer](https://img.shields.io/badge/Download-Installer.bat-blue?style=for-the-badge&logo=windows)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/raw/main/install.bat?download=)
+> **Legacy History Preserved:** The previous classic v3.3.0 JavaScript build remains intact in git history at tag [`legacy-v3.3.0`](../../tree/legacy-v3.3.0).
 
-## ⚡ Windows Easy Install (Anti-Virus Safe)
+---
 
-To install without downloading any executables or triggering Antivirus/SmartScreen blocks, open **PowerShell** and run:
+## Install (Load Unpacked in Chrome)
 
-```powershell
-irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension/main/install.ps1 | iex
+1. Clone or download this repository.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the **`dist/`** folder.
+4. Open [web.whatsapp.com](https://web.whatsapp.com).
+
+## Rebuild From Source
+
+```bash
+npm ci
+npm run check   # tsc --noEmit && node build.mjs -> dist/
+npm run verify  # Runs the 40-check Chrome 149 E2E verification suite
 ```
 
-## What's New in v3.3.0
+---
 
-- **Live Resource Monitor & Strip:** A compact strip right below the popup tabs shows live **Disk (`chrome.storage.local`)**, **Est. Media RAM** (Blob cache + canvas buffers + decoded slide layers), **FX / DOM Cost** (`ms` / `%` of `16.7ms` 60Hz budget), and **GPU Layer Load** (`Low / Medium / High`). Clicking the strip opens **System → Live Resource Monitor** for the full breakdown (plus a reminder to use Chrome's **Shift+Esc** for exact OS-level CPU%/GPU%).
-- **Safe Automatic Orphan Cleanup:** Replaced/deleted media is removed immediately on save/reset/delete, and stale unreferenced `wa_media_*` orphans (`>10 min` old) are now automatically swept by `background.js` on Chrome startup and extension update.
+## Key Features
 
-## What's New in v3.2.0
+### Architecture & Storage
+- **Binary-first `OPFS` + `IndexedDB` Vault (`src/core/storage.ts`)**: Stores raw `Blob`/`File` images, videos, and 100+ slide collections directly on disk (`0` base64 bloat in `chrome.storage.local`), with warm `<video>` pooling (up to 4) and automatic stale-orphan sweeping.
+- **Single Declarative `CONTROL_SCHEMA` (`src/schema/tokens.ts`)**: One typed schema drives validation bounds, `@layer wa-studio` CSS variable emission, diff scopes, and auto-generated Side Panel controls.
+- **Reactive Store + 50-Step Undo/Redo (`src/core/store.ts`)**: Live undo/redo history, rule-based chat groups (*Groups*, *Favorites*, substring, regex), and Snapshot A comparison.
+- **Stable Chat IDs (`src/core/identity.ts`)**: Keys per-chat themes/FX off JID / `data-id` / phone / avatar hash before falling back to display name, so renaming a contact never loses customization.
+- **Self-Healing Selector Registry (`src/core/selectors.ts`)**: Zero hardcoded StyleX hashes; confidence-scored semantic selectors with a **Safe Mode** banner, visual region highlighter, and 1-click recalibrator.
 
-- **Sakura Cherry-Blossom FX (`🌸 Sakura`):** Available globally, per chat, and independently for the Sidebar (`Off / Snow / Rain / Sakura`). Renders pre-rendered notched blush & rose petal sprites with 3D tumbling breeze physics, scroll-locked SVG resting petal caps along message bubbles/typing pill/chat cards, gentle drifting petal detachments, and an Enter-key blossom burst.
+### Visuals, Shaders & Weather FX
+- **5 Curated Style Packs**: *Floating Glass*, *iMessage Pill*, *Antigravity Zen*, *Editorial Minimal*, and *Retro Terminal*.
+- **Off-thread `OffscreenCanvas` WebGL2 FX Worker (`src/core/fx-worker.ts`, `src/core/fx-renderer.ts`)**: Automatic main-thread fallback if host CSP blocks blob workers.
+  - **Aurora**: Multi-filament `fbm()` boreal silk GLSL shader with twinkling starlight.
+  - **Rain Glass**: Live WebGL2 wallpaper-refraction GLSL shader distorting the active wallpaper behind edge-feathered sliding drops and jittered mist beads.
+  - **Snow, Rain, Sakura, Autumn Leaves, Fireflies, Bokeh**: 3-depth volumetric snow puffs, tapered gradient rain streaks, curling notched cherry-blossom petals, tumbling leaves, and glowing orbs.
+- **Procedural Compose-Bar Atmospheres & Bubble Micro-Physics (`src/core/fx-engine.ts`)**:
+  - **Snow**: Recursive 60°-branched dendritic hoarfrost `<canvas>` corners + sparkling ice dust, gradient-shaded powdery snowdrifts, and occasional roof-slide snow clumps breaking into mini flakes.
+  - **Rain / Rain Glass**: Procedural 3D convex condensation beads, asynchronous dual-wave blurred sloshing water pool with rising micro-bubbles and wave-surge kick on Enter, plus occasional bubble drips.
+  - **Sakura & Autumn**: Tucked dark-plum twigs with 5-petal layered blossoms / 5-lobed serrated maple leaves, notched resting caps, and occasional fluttering petals/leaves.
+  - **Fireflies, Aurora & Bokeh**: Harmonized corner glow orbs, prism edge wash, and rising sparkles.
+- **Scroll-Locked Caps (`drift = 0.00px`)**: Resting bubble/compose caps live directly inside scrolling DOM nodes so scrolling never lags or teleports.
+- **Chameleon Mode (`src/core/palette.ts`)**: Extracts dominant/accent/secondary palettes from the active wallpaper or slideshow slide and smoothly morphs bubbles, glass rims, **Weather FX particles/shaders**, and compose-bar atmospheres in real time (`chameleon.tintFx`).
+- **Symmetric High-Confidence Smart Fit (`src/core/media.ts`)**: Always preserves untouched centered default `cover` (`translate(0%, 0%) scale(1)`) on clean and moody dark artwork; auto-trim only activates for real **symmetric opposite-side** near-black/charcoal/white matte bars or transparent padding. Supports manual `Zoom (100–200%)`, blur overscan, and mouse + scroll parallax depth.
+- **Independent Per-Chat & Sidebar FX/Slideshows**: Mix any FX or slideshow per chat and independently in the sidebar; auto-pauses when the tab is hidden or unfocused.
+- **Optional Procedural Web Audio (`src/core/audio.ts`)**: Muted by default (*Rain*, *Fireplace*, *Wind*), with instant capture-phase auto-ducking on active `<audio>`/`<video>` voice notes and hidden-tab pause.
+- **Time-of-Day Scenes & Optional Open-Meteo Live Weather (`src/core/scenes.ts`)**: *Morning*, *Daylight*, *Sunset*, *Night* presets + manual or WMO-mapped live weather sync.
 
-## What's New in v3.1.0
+### UX Surfaces & Hotkeys
+- **Micro Quick-Popup (`src/popup/`)**: Master toggle, 4 favorite scenes, 9 FX pills, Privacy Blur, Focus, Chameleon, live OPFS/frame-cost pill, and `Open Studio`.
+- **Persistent Chrome Side Panel (`src/sidepanel/`)**: Stays open beside WhatsApp Web with 6 tabs (*Style*, *Media*, *FX*, *Scenes*, *Rules*, *System*), Undo/Redo, A/B Split-Screen Compare Curtain, `webkitdirectory` folder importer, and `.watheme` bundle export/import (with embedded media blobs and preview card).
+- **In-Page `Ctrl+K` Command Palette (`src/core/ui-overlay.ts`)**: Fuzzy search & instant actions (including *"Apply Sakura to Favorites"*, *"Export Scene (.watheme)"*, and *"Reset this chat"*).
+- **Direct-Manipulation "Point & Paint"**: Click any WhatsApp surface to tweak tint/opacity/blur or pin a selector override in a floating glass popover.
+- **Drag-and-Drop Everywhere**: Drop 1 file onto `#main` for a per-chat wallpaper/video, multiple files or a folder onto `#main` or `#side` for instant crossfade slideshows (recursive `webkitGetAsEntry()` traversal).
+- **Keyboard Shortcuts**:
+  - `Ctrl+K` — Command Palette
+  - `Alt+Shift+P` — Toggle Privacy Blur Mode (hover to unblur)
+  - `Alt+Shift+F` — Toggle Zen Focus Mode (collapsible sidebar)
+  - `Esc` — Close palette / inspector / compare curtain
 
-- **Smart Full-Bleed Cover & Auto-Trim Empty Bars:**
-  - Automatically detects and crops baked-in neutral black, near-black, grey, white, or transparent letterbox/pillarbox bars non-destructively at runtime (`detectSolidBarsFromImageData` + exact `computeCoverFillTransform` math) so images always fill the entire sidebar and chat pane without empty margins — including existing uploaded wallpapers.
-  - Enforces full-bleed `cover` rules across single images, slideshow `<img>` layers, and video wallpapers with dynamic blur overscan (`1 + blurPx * 0.014`) and `ResizeObserver` updates on window resize.
-  - Adds **Zoom (`100%–200%`)** sliders for global Chat BG, Sidebar BG, and per-chat wallpapers (plus an **Auto-trim empty bars** toggle in the `Glass` tab) for fine-tuning textured or decorative frames.
+---
 
-## What's New in v3.0.0
+## Project Structure
 
-- **Image Slideshows (Global, Per-Chat & Sidebar):**
-  - Import up to **30 images** via **multi-select** or **folder picker** (`webkitdirectory`) for global Chat BG, Sidebar BG, or any individual chat — alongside single Image and Video wallpaper modes.
-  - **Smooth dual-layer crossfade** (`opacity` transition with `img.decode()` preloading before fading so slides never flash blank), editable **interval** (`3–300s`), **fade duration** (`0.3–3.0s`), and **sequential / shuffle** order.
-  - Compresses large images to WebP (`maxDim: 1920`, `quality: 0.84`, `96px` thumbs), stores slides under split `wa_media_*` keys, decodes only **2 active layers** at once, remembers the last slide per chat/sidebar, and automatically pauses/resumes timers & preloading (preserving remaining slide time) when hidden or unfocused — following the same **System** power toggles as video wallpapers and Weather FX.
-- **Zero-Lag Scroll-Locked Snow & Rain FX:**
-  - Snow caps, rain rim sheens, and hanging droplets are mounted as GPU-composited DOM/SVG layers inside each scrolling message bubble, typing capsule, and sidebar chat card — **0px scroll lag and 0px teleporting** while scrolling.
-  - Sky particles, free-falling teardrops, ripples, and splashes run on lightweight `<canvas>` layers (`~0.6ms/frame` chat, `~0.15ms/frame` sidebar).
-- **Per-Chat & Sidebar Weather FX:**
-  - Set Weather FX **globally**, **per chat** (`Inherit`, `Off`, `Snow`, `Rain` with optional intensity, snow pile, drip rate, and bubble-cap overrides inside the chat modal), and independently for the **Sidebar** (`Inherit`, `Off`, `Snow`, `Rain`, intensity, and card accumulation).
-
-## Features
-
-- **Curated 1-Click Presets**: *Antigravity Zen* (featured), *WhatsApp Default*, *Midnight*, *Emerald*, *AMOLED*, *Oceanic*, and *Warm Dusk*.
-- **Compact 5-Tab Popup UI**: `Style` (with **live mini-chat preview** strip, side-by-side Sent/Received bubble cards, custom emerald progress sliders & typography), `Glass` (side-by-side Chat & Sidebar wallpaper pickers + 6-pill `Surfaces & Bars` switcher with `Glassify` and `0% Bars` shortcuts), `FX`, `Chats`, and `System`.
-- **2026 WDS Full Transparency & Single-Border Cleanup**:
-  - Overrides live WhatsApp Web StyleX tokens (`.xdwp13e` nav rail, `.xk7ee7b` compose capsule, tray, headers, and elevated promo wrappers) so `0%` opacity cleanly reveals wallpapers across every structural bar.
-  - Eliminates nested double borders and native divider hairlines on floating chat cards, search bar, and the `"Type a message"` capsule.
-  - Independent **Typing Area (Compose Pill)** colour, opacity, and backdrop blur controls.
-- **Per-Chat Themes & Obsidian Glass Modal**: Independent image/video wallpapers, dim/tint overlays, and Sent/Received bubble overrides via `⋮` → `Chat Wallpaper & Theme` (instant `requestAnimationFrame` menu injection) or the popup **Chats** tab.
-- **Startup Splash & Live Animations**:
-  - `document_start` animated startup reveal (`Aurora Glass`, `Minimal`, or `Off`) using zero-blur radial-gradient aurora orbs and subtle starlight dots while suppressing WhatsApp's flat loading screen.
-  - Smooth chat-open transitions, outgoing/incoming bubble pop-ins, Enter-key send pulse, and a 3-dot cyan/teal **typing indicator wave** in both the header and sidebar.
-- **Atmosphere Weather FX (`Off` / `Snow` / `Rain` / `Sakura` — Chat, Per-Chat & Sidebar)**:
-  - Pre-rendered bokeh snow sprites, scroll-locked SVG snowdrift caps hugging the rounded shoulders of the typing pill, message bubbles, and sidebar chat cards, plus **Send-Pulse Snow Puff** on `Enter`.
-  - 2-layer parallax slanted rain (alpha-bucketed strokes), wet rim glints, expanding elliptical splash ripples, and occasional scroll-locked hanging teardrop drips off higher messages (adjustable drip rate, intensity, and pile thickness).
-  - Auto-pauses when hidden/unfocused or in Low-GPU mode; completely removes canvases and DOM caps when toggled `Off`.
-- **Readability & Optical Polish**:
-  - Real alpha-composited **WCAG 2.1 contrast-ratio solver** that darkens message text, timestamps (`[data-testid="msg-meta"]`), and checkmarks/icons on bright bubbles, plus subtle top-edge specular sheen and rounded quoted-reply framing in Zen UI mode.
-- **Performance, Storage & Safety**:
-  - Split `wa_media_*` storage so theme saves never rewrite large media blobs; automatic v1→v2 migration and WebP image optimization with compression savings status.
-  - 128px/480px video poster layers, 4-slot warm `<video>` DOM pool with hover/idle pre-warming, LRU Blob `ObjectURL` cache with invalidation-epoch race guard, and automatic pause/resume + unexpected-pause self-healing watchdog.
-  - Diffed settings fast-path (`applySettingsDiff` with order-independent comparison and serialized apply chain), fast-skip scoped observers, cached structural refs, and `requestAnimationFrame` read-then-write bubble batching.
-  - Theme JSON export/import with strict schema sanitization (`sanitizeThemeSettings`), orphan cache cleanup, and built-in **Diagnostics**.
-
-## Install
-
-### Easy Windows Install
-
-1. Download or clone this repository.
-2. Run `install.bat` and choose where to copy the extension files.
-3. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select that folder.
-
-### Manual Install
-
-1. Download or clone this repository.
-2. Open `chrome://extensions`.
-3. Enable **Developer mode**.
-4. Click **Load unpacked** and select this repository folder (`WhatsApp-Themes-Extension`).
-5. Open `https://web.whatsapp.com/`.
-
-## How Wallpapers Are Rendered
-
-Both chat and sidebar wallpapers (image and video) inject dedicated elements at `z-index: -1` inside `isolation: isolate` containers behind WhatsApp's UI, which is made transparent via targeted WDS token overrides. This avoids breaking popovers or colliding with `background-image: none !important` resets.
-
-## Troubleshooting & Diagnostics
-
-- **Nothing applies after updating:** reload the extension card in `chrome://extensions` and refresh open WhatsApp Web tabs.
-- **Selector or performance check:** use **System → Run Check** in the popup, or open DevTools on WhatsApp Web, switch the console context to **WhatsApp Themes**, and run `waThemesDiagnostic()` or `waThemesDebugBubbles()`.
-- **Verbose logs:** set `DEBUG = true` in `content.js` and `WA_DEBUG = true` in `shared-utils.js`.
-
-## Development & Verification
-
-Main files:
-
-- `manifest.json` — MV3 manifest (`v3.3.0`), permissions, `document_start` splash + `document_idle` content scripts
-- `startup.js` — zero-blur animated startup splash screen
-- `shared-utils.js` — defaults, presets, WCAG 2.1 contrast solver, schema sanitizer, image/video/slideshow optimizer (`WA_SLIDESHOW_MAX_IMAGES = 30`), split storage & LRU URL manager (`maxCache = 24`)
-- `content.js` — WDS transparency/single-border engine, diffed settings fast-path, scoped observers, dual-layer crossfade slideshow controller, video pool, animations, dual scroll-locked Weather FX v3 engine, and glass per-chat modal
-- `popup.html` / `popup.css` / `popup.js` — compact 5-tab settings UI with live mini-chat preview
-- `background.js` — MV3 service worker handling `onInstalled` v1→v2 migration
-- `test/verify.mjs` — automated Chrome for Testing E2E verification suite (excluded from end-user installs by `install.ps1`)
-
-Run syntax checks:
-
-```powershell
-node --check shared-utils.js; node --check startup.js; node --check content.js; node --check popup.js; node --check background.js; node --check test/verify.mjs
+```text
+src/
+  schema/tokens.ts        # Single typed schema, CONTROL_SCHEMA, 5 style packs
+  core/
+    storage.ts            # OPFS + IndexedDB binary vault & orphan sweeper
+    selectors.ts          # Confidence-scored selector registry
+    identity.ts           # Stable JID / data-id / phone / avatar-hash chat keys
+    store.ts              # Reactive store, 50-step Undo/Redo, rules, snapshots
+    palette.ts            # Chameleon palette extraction & WCAG 2.1 contrast
+    scenes.ts             # Time-of-Day scenes & Open-Meteo WMO mapping
+    theme-compiler.ts     # @layer wa-studio CSS, packs, blur/focus, atmospheres
+    media.ts              # Image/video pool/slideshow compositor, smart fit, parallax
+    fx-renderer.ts        # WebGL2 Aurora & Rain-Glass shaders + 2D particles
+    fx-worker.ts          # OffscreenCanvas Web Worker host
+    fx-engine.ts          # Worker/fallback manager, procedural canvases, caps, drips
+    audio.ts              # Procedural Web Audio ambient soundscapes
+    bundle.ts             # Portable .watheme export/import
+    telemetry.ts          # Honest OPFS/IDB, Blob RAM, frame ms & GPU load tier
+    ui-overlay.ts         # Ctrl+K, Point & Paint, Drag-Drop, A/B curtain, Safe Mode
+  startup.ts              # Animated document_start startup splash
+  content.ts              # Thin orchestrator
+  background.ts           # MV3 service worker (sidePanel behavior & maintenance)
+  popup/                  # Micro Quick-Popup
+  sidepanel/              # Persistent Side Panel Studio
+dist/                     # Ready-to-load unpacked MV3 extension bundle
+test/verify.mjs           # 40-check Chrome 149 E2E verification suite
 ```
 
-Run the automated E2E harness (requires Chrome for Testing path configured in `test/verify.mjs`):
-
-```powershell
-node test/verify.mjs
-```
+## License & Notes
+- Exact OS-level CPU%/GPU% remain sandboxed by Chromium; the System Monitor reports honest OPFS/IDB bytes, Blob URL cache RAM, canvas buffer bytes, `fxFrameMs`, `%` of 60Hz frame budget, and links to Chrome's `Shift+Esc` Task Manager.
+- Verified **`40/40 passed` (`0` console errors)** via `node test/verify.mjs` against a realistic CDP-intercepted mock of `https://web.whatsapp.com/*`. Live `web.whatsapp.com` CSP/DOM updates may occasionally trigger Safe Mode recalibration or automatic main-thread FX fallback.

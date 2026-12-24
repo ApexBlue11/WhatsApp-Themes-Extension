@@ -1,0 +1,18 @@
+{
+  "name": "wa-studio",
+  "version": "2.0.0",
+  "description": "Next-generation greenfield Chrome MV3 theme, media, FX, and studio extension for WhatsApp Web.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "verify": "node test/verify.mjs",
+    "check": "tsc --noEmit && node build.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3"
+  }
+}

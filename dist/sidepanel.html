@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>WA Studio — Side Panel</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="studio">
+    <header class="st-hd">
+      <div class="st-brand">
+        <div class="st-logo">W</div>
+        <div class="st-title-wrap">
+          <div class="st-title">WA Studio</div>
+          <div class="st-sub" id="activeChatChip">Connecting…</div>
+        </div>
+      </div>
+      <div class="st-actions">
+        <button class="icon-btn" id="btnUndo" title="Undo">↩ <span id="undoCnt">0</span></button>
+        <button class="icon-btn" id="btnRedo" title="Redo">↪ <span id="redoCnt">0</span></button>
+        <button class="icon-btn" id="btnCompare" title="A/B Split Compare">A/B</button>
+        <label class="switch"><input type="checkbox" id="spMaster" checked /><span class="slider"></span></label>
+      </div>
+    </header>
+
+    <nav class="tabs" id="tabBar">
+      <button class="tab active" data-tab="style">Style</button>
+      <button class="tab" data-tab="media">Media</button>
+      <button class="tab" data-tab="fx">FX</button>
+      <button class="tab" data-tab="scenes">Scenes</button>
+      <button class="tab" data-tab="rules">Rules</button>
+      <button class="tab" data-tab="system">System</button>
+    </nav>
+
+    <main class="st-body">
+      <section class="pane active" id="pane-style"></section>
+      <section class="pane" id="pane-media"></section>
+      <section class="pane" id="pane-fx"></section>
+      <section class="pane" id="pane-scenes"></section>
+      <section class="pane" id="pane-rules"></section>
+      <section class="pane" id="pane-system"></section>
+    </main>
+
+    <div class="status-bar" id="statusBar">Ready</div>
+  </div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

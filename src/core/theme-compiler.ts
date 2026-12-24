@@ -1,0 +1,1022 @@
+import { CONTROL_SCHEMA, STYLE_PACKS, StudioState, ThemeTokens } from '../schema/tokens';
+import { hexToRgba } from './palette';
+import { EffectiveConfig } from './store';
+
+const STYLE_ID = 'wa-studio-compiled-css';
+
+export function buildThemeCss(state: StudioState, effective: EffectiveConfig): string {
+  if (!state.enabled) return '';
+  const t: ThemeTokens = effective.tokens;
+  const pack = STYLE_PACKS[state.pack] ?? STYLE_PACKS['floating-glass'];
+  const animScale = Math.max(0.25, Math.min(2, t.animationSpeed || 1));
+
+  const navBg = hexToRgba(t.navBg, t.navAlpha);
+  const headerBg = hexToRgba(t.headerBg, t.headerAlpha);
+  const sidebarBg = hexToRgba(t.sidebarBg, t.sidebarAlpha);
+  const composeBg = hexToRgba(t.composeBg, t.composeAlpha);
+  const cardBg = hexToRgba(t.cardBg, t.cardAlpha);
+  const msgInBg = hexToRgba(t.incomingBg, t.incomingAlpha);
+  const msgOutBg = hexToRgba(t.outgoingBg, t.outgoingAlpha);
+  const glassBorder = `rgba(255, 255, 255, ${t.glassBorderAlpha.toFixed(3)})`;
+  const sheenAlpha = t.specularSheen.toFixed(3);
+  const accentSoft = hexToRgba(t.accent, 0.24);
+  const accentGlow = hexToRgba(t.accent, 0.42);
+  const hasChatMedia = effective.chatMedia.mode !== 'none';
+  const hasSideMedia = effective.sidebarMedia.mode !== 'none';
+  const navBackdrop = t.navBlur > 0 ? `blur(${t.navBlur}px) saturate(145%)` : 'none';
+  const headerBackdrop = t.headerBlur > 0 ? `blur(${t.headerBlur}px) saturate(145%)` : 'none';
+  const sidebarBackdrop = t.sidebarBlur > 0 ? `blur(${t.sidebarBlur}px) saturate(135%)` : 'none';
+  const composeBackdrop = t.composeBlur > 0 ? `blur(${t.composeBlur}px) saturate(155%)` : 'none';
+
+  const packExtra =
+    pack.cssFlavor === 'terminal'
+      ? `
+        #main::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          z-index: 1;
+          background: repeating-linear-gradient(
+            to bottom,
+            rgba(57, 255, 136, 0.025) 0px,
+            rgba(57, 255, 136, 0.025) 1px,
+            transparent 1px,
+            transparent 3px
+          );
+        }
+        #main .message-in > div,
+        #main .message-out > div {
+          border: 1px solid rgba(57, 255, 136, 0.35) !important;
+          box-shadow: 0 0 12px rgba(57, 255, 136, 0.08) !important;
+        }
+      `
+      : pack.cssFlavor === 'pill'
+      ? `
+        #main .message-in > div { border-bottom-left-radius: 6px !important; }
+        #main .message-out > div { border-bottom-right-radius: 6px !important; }
+      `
+      : pack.cssFlavor === 'editorial'
+      ? `
+        #main .selectable-text, #main .message-text {
+          letter-spacing: 0.01em !important;
+          line-height: 1.52 !important;
+        }
+      `
+      : pack.cssFlavor === 'zen'
+      ? `
+        #side, #main {
+          letter-spacing: -0.005em;
+        }
+        #main .message-in > div,
+        #main .message-out > div {
+          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14) !important;
+        }
+      `
+      : '';
+
+  const schemaVars = CONTROL_SCHEMA.map((c) => {
+    const raw = t[c.key];
+    if (c.type === 'range' && c.unit === 'px') return `    ${c.cssVar}: ${raw}px;`;
+    if (c.type === 'boolean') return `    ${c.cssVar}: ${raw ? 1 : 0};`;
+    return `    ${c.cssVar}: ${raw};`;
+  }).join('\n');
+
+  return `
+@layer wa-studio {
+  :root {
+${schemaVars}
+    --wa-studio-accent-soft: ${accentSoft};
+    --wa-studio-accent-glow: ${accentGlow};
+    --wa-studio-sheen-x: 50%;
+    --wa-studio-sheen-y: 50%;
+    --wa-studio-font: ${t.fontFamily};
+    --wa-studio-anim-ms: ${Math.round(280 / animScale)}ms;
+    --wa-studio-glass-border: ${glassBorder};
+    --wa-studio-msg-in-bg: ${msgInBg};
+    --wa-studio-msg-out-bg: ${msgOutBg};
+    --wa-studio-msg-in-fg: ${t.incomingText};
+    --wa-studio-msg-out-fg: ${t.outgoingText};
+  }
+
+  /* Local WDS surface token overrides (never stomp global native modals/dialogs) */
+  #app, #side, #main, #pane-side {
+    --background-default: transparent !important;
+    --background-default-hover: rgba(255, 255, 255, 0.06) !important;
+    --panel-background: transparent !important;
+    --panel-background-deep: transparent !important;
+    --panel-header-background: transparent !important;
+    --conversation-panel-background: transparent !important;
+    --compose-panel-background: transparent !important;
+    --rich-text-panel-background: transparent !important;
+    --chat-background: transparent !important;
+    --WDS-surface-default: transparent !important;
+    --WDS-surface-elevated-default: rgba(255, 255, 255, 0.05) !important;
+    --WDS-surface-emphasized: rgba(255, 255, 255, 0.06) !important;
+    --WDS-persistent-activity-indicator: ${t.accent} !important;
+    --incoming-background: ${msgInBg} !important;
+    --outgoing-background: ${msgOutBg} !important;
+    --compose-input-background: transparent !important;
+    --compose-input-border: transparent !important;
+    --border-list: transparent !important;
+    --border-panel: transparent !important;
+    font-family: var(--wa-studio-font);
+  }
+
+  html, body, #app, #app > div, #app .two {
+    background: #060910 !important;
+  }
+
+  /* Left Navigation Rail — translucent glass, zero opaque slab */
+  header[data-testid="chatlist-header-rail"],
+  [data-testid="navbar-rail"],
+  #app nav,
+  [data-wa-role="nav-rail"] {
+    background: ${navBg} !important;
+    background-color: ${navBg} !important;
+    backdrop-filter: ${navBackdrop} !important;
+    -webkit-backdrop-filter: ${navBackdrop} !important;
+    border-right: 1px solid ${glassBorder} !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    position: relative !important;
+    z-index: 6 !important;
+    transition: background-color 320ms ease, backdrop-filter 320ms ease;
+  }
+
+  /* Sidebar Container & Header */
+  #side, [data-testid="chatlist-panel"] {
+    position: relative !important;
+    overflow: hidden !important;
+    background: ${sidebarBg} !important;
+    background-color: ${sidebarBg} !important;
+    backdrop-filter: ${sidebarBackdrop} !important;
+    -webkit-backdrop-filter: ${sidebarBackdrop} !important;
+    border-right: 1px solid ${glassBorder} !important;
+    transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                min-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                opacity 220ms ease,
+                transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 320ms ease;
+    ${hasSideMedia ? 'isolation: isolate;' : ''}
+  }
+
+  #side > header,
+  [data-testid="chatlist-header"],
+  #side header {
+    position: relative !important;
+    z-index: 4 !important;
+    background: ${headerBg} !important;
+    background-color: ${headerBg} !important;
+    backdrop-filter: ${headerBackdrop} !important;
+    -webkit-backdrop-filter: ${headerBackdrop} !important;
+    border-bottom: 1px solid ${glassBorder} !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    transition: background-color 320ms ease;
+  }
+
+  #pane-side, [data-testid="chat-list"], #side > div {
+    position: relative !important;
+    z-index: 3 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  /* Floating Sidebar Chat Cards — single clean border + cursor-follow specular sheen */
+  #pane-side [data-testid="cell-frame-container"],
+  #pane-side [role="listitem"],
+  #pane-side [role="row"],
+  #pane-side .chat-row {
+    position: relative !important;
+    margin: 4px 8px !important;
+    border-radius: var(--wa-studio-card-radius) !important;
+    background-color: ${cardBg} !important;
+    background-image: radial-gradient(
+      260px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
+      rgba(255, 255, 255, var(--wa-studio-sheen-alpha)),
+      transparent 70%
+    ) !important;
+    border: 1px solid ${glassBorder} !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 220ms ease,
+                border-color 220ms ease;
+  }
+
+  /* Single-border cleanup: kill nested inner borders/shadows/outlines */
+  #pane-side [data-testid="cell-frame-container"] > div,
+  #pane-side [data-testid="cell-frame-container"] > div > div,
+  #pane-side [role="listitem"] > div,
+  #pane-side [role="row"] > div,
+  #pane-side .chat-row > div {
+    background: transparent !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+  }
+
+  #pane-side [data-testid="cell-frame-container"]:hover,
+  #pane-side [role="listitem"]:hover,
+  #pane-side [role="row"]:hover,
+  #pane-side .chat-row:hover {
+    border-color: ${accentGlow} !important;
+    transform: translateX(2px);
+  }
+
+  #pane-side [aria-selected="true"],
+  #pane-side .selected,
+  #pane-side [data-active="true"] {
+    border-color: ${t.accent} !important;
+    background-color: ${hexToRgba(t.accent, 0.16)} !important;
+    box-shadow: 0 0 0 1px ${hexToRgba(t.accent, 0.18)}, 0 6px 18px rgba(0, 0, 0, 0.18) !important;
+  }
+
+  /* Main Conversation Stage */
+  #main, [data-testid="conversation-panel-wrapper"] {
+    position: relative !important;
+    overflow: hidden !important;
+    background: ${hasChatMedia ? 'transparent' : hexToRgba(t.incomingBg, 0.35)} !important;
+    isolation: isolate;
+  }
+
+  #main > header,
+  [data-testid="conversation-header"],
+  #main header {
+    position: relative !important;
+    z-index: 6 !important;
+    background: ${headerBg} !important;
+    background-color: ${headerBg} !important;
+    backdrop-filter: ${headerBackdrop} !important;
+    -webkit-backdrop-filter: ${headerBackdrop} !important;
+    border-bottom: 1px solid ${glassBorder} !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    transition: background-color 320ms ease;
+  }
+
+  #main [data-testid="conversation-panel-messages"],
+  #main .copyable-area,
+  #main [data-scroll-area="messages"] {
+    position: relative !important;
+    z-index: 3 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  /* Strip WhatsApp's native tile doodle overlay when theming */
+  #main [data-asset-chat-background-dark],
+  #main [data-asset-chat-background-light],
+  #main .copyable-area > div[style*="background-image"] {
+    opacity: 0 !important;
+    background-image: none !important;
+  }
+
+  /* Message Bubbles — smooth chameleon morph + single clean border + sheen */
+  #main .message-in,
+  #main .message-out,
+  #main [data-msg-dir="in"],
+  #main [data-msg-dir="out"] {
+    margin-top: ${t.msgSpacing}px !important;
+    margin-bottom: ${t.msgSpacing}px !important;
+    position: relative !important;
+  }
+
+  #main .message-in > div,
+  #main [data-msg-dir="in"] > div {
+    background-color: ${msgInBg} !important;
+    background-image: radial-gradient(
+      240px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
+      rgba(255, 255, 255, ${(t.specularSheen * 0.7).toFixed(3)}),
+      transparent 72%
+    ) !important;
+    color: ${t.incomingText} !important;
+    border-radius: var(--wa-studio-bubble-radius) !important;
+    border: 1px solid ${glassBorder} !important;
+    backdrop-filter: blur(12px) saturate(135%) !important;
+    -webkit-backdrop-filter: blur(12px) saturate(135%) !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16) !important;
+    outline: 0 none transparent !important;
+    font-family: var(--wa-studio-font) !important;
+    font-size: var(--wa-studio-font-size) !important;
+    position: relative !important;
+    overflow: visible !important;
+    transition: background-color 420ms ease, color 320ms ease, border-color 300ms ease, border-radius 240ms ease;
+  }
+
+  #main .message-out > div,
+  #main [data-msg-dir="out"] > div {
+    background-color: ${msgOutBg} !important;
+    background-image: radial-gradient(
+      240px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
+      rgba(255, 255, 255, ${(t.specularSheen * 0.85).toFixed(3)}),
+      transparent 72%
+    ) !important;
+    color: ${t.outgoingText} !important;
+    border-radius: var(--wa-studio-bubble-radius) !important;
+    border: 1px solid ${hexToRgba(t.accent, Math.min(0.45, t.glassBorderAlpha + 0.12))} !important;
+    backdrop-filter: blur(12px) saturate(140%) !important;
+    -webkit-backdrop-filter: blur(12px) saturate(140%) !important;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.18) !important;
+    outline: 0 none transparent !important;
+    font-family: var(--wa-studio-font) !important;
+    font-size: var(--wa-studio-font-size) !important;
+    position: relative !important;
+    overflow: visible !important;
+    transition: background-color 420ms ease, color 320ms ease, border-color 300ms ease, border-radius 240ms ease;
+  }
+
+  /* Kill inner bubble shadow/border artifacts */
+  #main .message-in > div > div,
+  #main .message-out > div > div,
+  #main .message-in [data-testid="msg-container"],
+  #main .message-out [data-testid="msg-container"] {
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    background-color: transparent !important;
+  }
+
+  #main .message-in .selectable-text,
+  #main .message-in .message-text {
+    color: ${t.incomingText} !important;
+    font-size: var(--wa-studio-font-size) !important;
+  }
+
+  #main .message-out .selectable-text,
+  #main .message-out .message-text {
+    color: ${t.outgoingText} !important;
+    font-size: var(--wa-studio-font-size) !important;
+  }
+
+  /* Compose Footer & Floating Pill — guaranteed ZERO double borders */
+  #main > footer,
+  [data-testid="compose-box"],
+  #main footer {
+    position: relative !important;
+    z-index: 6 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    padding: 8px 14px 12px !important;
+  }
+
+  #main footer > div,
+  #main footer .copyable-area {
+    background: ${composeBg} !important;
+    background-color: ${composeBg} !important;
+    backdrop-filter: ${composeBackdrop} !important;
+    -webkit-backdrop-filter: ${composeBackdrop} !important;
+    border-radius: var(--wa-studio-compose-radius) !important;
+    border: 1px solid ${glassBorder} !important;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28) !important;
+    outline: 0 none transparent !important;
+    position: relative !important;
+    isolation: isolate;
+    overflow: visible !important;
+    transition: background-color 320ms ease, border-color 220ms ease, box-shadow 220ms ease;
+  }
+
+  #main footer > div > :not(.wa-studio-fx-frame):not(.wa-studio-cap) {
+    position: relative;
+    z-index: 2;
+  }
+
+  #main footer > div:focus-within {
+    border-color: ${hexToRgba(t.accent, 0.62)} !important;
+    box-shadow: 0 0 0 2px ${hexToRgba(t.accent, 0.16)}, 0 10px 30px rgba(0, 0, 0, 0.30) !important;
+  }
+
+  /* Strip ALL nested borders/outlines inside compose capsule (excluding WA Studio FX frame & caps!) */
+  #main footer > div > div:not(.wa-studio-fx-frame):not(.wa-studio-cap),
+  #main footer > div > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) div,
+  #main footer [contenteditable="true"],
+  #main footer [data-testid="conversation-compose-box-input"],
+  #main footer input,
+  #main footer textarea {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    color: ${t.incomingText} !important;
+    font-family: var(--wa-studio-font) !important;
+  }
+
+  /* Unread badge subtle glow */
+  ${state.ux.showUnreadGlow ? `
+  #pane-side [data-testid="icon-unread-count"],
+  #pane-side .unread-badge {
+    background: ${t.accent} !important;
+    color: #061014 !important;
+    box-shadow: 0 0 12px ${accentGlow} !important;
+  }` : ''}
+
+  /* Media Compositor Layers */
+  .wa-studio-media-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .wa-studio-media-stage {
+    position: absolute;
+    inset: -6%;
+    width: 112%;
+    height: 112%;
+    transform-origin: center center;
+    will-change: transform;
+  }
+
+  .wa-studio-media-img,
+  .wa-studio-media-video,
+  .wa-studio-media-overscan {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center center;
+    transform-origin: center center;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  .wa-studio-media-overscan {
+    filter: blur(28px) saturate(130%) brightness(0.75);
+    transform: scale(1.16);
+    opacity: 0.92;
+  }
+
+  .wa-studio-media-dim {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  /* FX Canvas Layer */
+  .wa-studio-fx-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  /* Sleek thin dark-glass scrollbars */
+  #pane-side::-webkit-scrollbar,
+  #main [data-testid="conversation-panel-messages"]::-webkit-scrollbar,
+  #main [data-scroll-area="messages"]::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  #pane-side::-webkit-scrollbar-track,
+  #main [data-testid="conversation-panel-messages"]::-webkit-scrollbar-track,
+  #main [data-scroll-area="messages"]::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  #pane-side::-webkit-scrollbar-thumb,
+  #main [data-testid="conversation-panel-messages"]::-webkit-scrollbar-thumb,
+  #main [data-scroll-area="messages"]::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+  }
+  #pane-side::-webkit-scrollbar-thumb:hover,
+  #main [data-testid="conversation-panel-messages"]::-webkit-scrollbar-thumb:hover,
+  #main [data-scroll-area="messages"]::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.34);
+  }
+
+  /* Scroll-locked Resting Caps (inside bubbles / cards / compose pill -> 0px scroll drift, ZERO border/outline!) */
+  .wa-studio-cap,
+  .wa-studio-cap > *,
+  .wa-studio-cap svg {
+    position: absolute;
+    border: 0 none transparent !important;
+    outline: 0 none transparent !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+  .wa-studio-cap {
+    left: 6%;
+    right: 6%;
+    top: -8px;
+    height: 14px;
+    pointer-events: none;
+    z-index: 5;
+    overflow: visible;
+  }
+
+  .wa-studio-cap svg {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+  }
+
+  .wa-studio-cap-compose {
+    left: 2%;
+    right: 2%;
+    top: -10px;
+    height: 16px;
+  }
+
+  /* Animated Compose-Bar Interior Atmosphere Frames (clipped inside rounded capsule corners!) */
+  .wa-studio-fx-frame {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    border: 0 none transparent !important;
+    outline: 0 none transparent !important;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+    opacity: var(--wa-studio-fx-frame-opacity, 0.92);
+    transition: opacity 320ms ease;
+  }
+  .wa-studio-fx-frame > div,
+  .wa-studio-fx-frame svg,
+  .wa-studio-fx-frame canvas {
+    border: 0 none transparent !important;
+    outline: 0 none transparent !important;
+  }
+  .wa-studio-proc-canvas {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    width: 220px;
+    max-width: 42%;
+    pointer-events: none;
+  }
+  .wa-studio-proc-l { left: 0; }
+  .wa-studio-proc-r { right: 0; transform: scaleX(-1); }
+
+  @keyframes waStudioMicroBubble {
+    0% { transform: translateY(0) scale(0.7); opacity: 0; }
+    25% { opacity: 0.72; }
+    100% { transform: translateY(-16px) scale(1.1); opacity: 0; }
+  }
+  .wa-studio-bubble-dot {
+    position: absolute;
+    bottom: 2px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.55);
+    background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.75), rgba(255,255,255,0.08));
+    animation: waStudioMicroBubble 3.2s ease-in infinite;
+    pointer-events: none;
+  }
+  .wa-studio-fx-frame svg {
+    position: absolute;
+    pointer-events: none;
+    display: block;
+  }
+
+  /* 1. SNOW — Crystalline hoarfrost corner dendrites + sparkling ice dust + soft frosted bevel */
+  .wa-studio-frame-snow {
+    box-shadow: inset 0 1px 0 rgba(232, 244, 255, 0.34), inset 0 0 18px rgba(190, 224, 255, 0.14);
+  }
+  .wa-studio-frost-edge-l,
+  .wa-studio-frost-edge-r {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 34%;
+    max-width: 240px;
+    pointer-events: none;
+  }
+  .wa-studio-frost-edge-l {
+    left: 0;
+    background:
+      radial-gradient(ellipse at 0% 10%, rgba(232, 244, 255, 0.24), transparent 62%),
+      radial-gradient(ellipse at 0% 92%, rgba(206, 232, 255, 0.20), transparent 58%);
+    backdrop-filter: blur(2.2px) saturate(110%);
+    -webkit-backdrop-filter: blur(2.2px) saturate(110%);
+    mask-image: linear-gradient(to right, #000 0%, rgba(0,0,0,0.45) 48%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, rgba(0,0,0,0.45) 48%, transparent 100%);
+  }
+  .wa-studio-frost-edge-r {
+    right: 0;
+    background:
+      radial-gradient(ellipse at 100% 12%, rgba(232, 244, 255, 0.24), transparent 62%),
+      radial-gradient(ellipse at 100% 90%, rgba(206, 232, 255, 0.20), transparent 58%);
+    backdrop-filter: blur(2.2px) saturate(110%);
+    -webkit-backdrop-filter: blur(2.2px) saturate(110%);
+    mask-image: linear-gradient(to left, #000 0%, rgba(0,0,0,0.45) 48%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to left, #000 0%, rgba(0,0,0,0.45) 48%, transparent 100%);
+  }
+  @keyframes waStudioFrostSparkle {
+    0%, 100% { opacity: 0.48; }
+    50% { opacity: 0.95; }
+  }
+  .wa-studio-frost-svg {
+    top: 0;
+    height: 100%;
+    width: 170px;
+    animation: waStudioFrostSparkle 5.2s ease-in-out infinite;
+  }
+  .wa-studio-frost-svg-l { left: 0; }
+  .wa-studio-frost-svg-r { right: 0; transform: scaleX(-1); animation-delay: 2.1s; }
+
+  /* 2. RAIN & 3. RAIN-GLASS — Misty condensation corners + blurred sloshing bottom water pool! */
+  @keyframes waStudioSloshA {
+    0% { transform: translateX(0%); }
+    50% { transform: translateX(-25%); }
+    100% { transform: translateX(-50%); }
+  }
+  @keyframes waStudioSloshB {
+    0% { transform: translateX(-50%); }
+    50% { transform: translateX(-22%); }
+    100% { transform: translateX(0%); }
+  }
+  @keyframes waStudioSloshKick {
+    0% { transform: translateY(0) scaleY(1); }
+    28% { transform: translateY(-4px) scaleY(1.38); }
+    62% { transform: translateY(2px) scaleY(0.86); }
+    100% { transform: translateY(0) scaleY(1); }
+  }
+  .wa-studio-frame-rain {
+    box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.25), inset 0 -10px 20px rgba(56, 189, 248, 0.14);
+  }
+  .wa-studio-frame-rain-glass {
+    box-shadow: inset 0 1px 0 rgba(219, 234, 254, 0.34), inset 0 0 22px rgba(148, 197, 255, 0.18);
+  }
+  .wa-studio-condense-l,
+  .wa-studio-condense-r {
+    position: absolute;
+    inset: 0;
+    width: 30%;
+    max-width: 210px;
+    pointer-events: none;
+    backdrop-filter: blur(3.5px) brightness(1.06);
+    -webkit-backdrop-filter: blur(3.5px) brightness(1.06);
+  }
+  .wa-studio-condense-l {
+    left: 0;
+    background: radial-gradient(ellipse at 0% 50%, rgba(186, 230, 253, 0.18), transparent 72%);
+    mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+  }
+  .wa-studio-condense-r {
+    right: 0;
+    left: auto;
+    background: radial-gradient(ellipse at 100% 50%, rgba(186, 230, 253, 0.18), transparent 72%);
+    mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+  }
+  .wa-studio-water-pool {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--wa-studio-water-h, 15px);
+    overflow: hidden;
+    backdrop-filter: blur(3px) saturate(140%);
+    -webkit-backdrop-filter: blur(3px) saturate(140%);
+    background: linear-gradient(to top, var(--wa-studio-fx-water-deep, rgba(30, 120, 195, 0.28)), var(--wa-studio-fx-water-top, rgba(186, 230, 253, 0.08)));
+    transform-origin: bottom center;
+    box-shadow: inset 0 1px 0 rgba(236, 248, 255, 0.32);
+  }
+  .wa-studio-water-pool.kick {
+    animation: waStudioSloshKick 720ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .wa-studio-wave {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 200%;
+    height: 18px;
+  }
+  .wa-studio-wave-a { animation: waStudioSloshA 5.8s linear infinite; opacity: 0.78; }
+  .wa-studio-wave-b { animation: waStudioSloshB 8.2s linear infinite; opacity: 0.50; }
+  .wa-studio-glass-glint {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(118deg, transparent 22%, rgba(224,242,254,0.12) 28%, transparent 34%, transparent 66%, rgba(224,242,254,0.09) 72%, transparent 78%);
+  }
+
+  /* 4. SAKURA — Blush corner glow + delicate cherry blossom branch sprigs + tucked petals */
+  .wa-studio-frame-sakura {
+    box-shadow: inset 0 1px 0 rgba(255, 214, 231, 0.34), inset 0 0 22px rgba(255, 168, 204, 0.14);
+    background:
+      radial-gradient(ellipse at 0% 85%, rgba(255, 179, 210, 0.18), transparent 44%),
+      radial-gradient(ellipse at 100% 18%, rgba(255, 198, 224, 0.20), transparent 42%);
+  }
+  .wa-studio-sprig-l { left: 0; bottom: 0; height: 100%; width: 140px; }
+  .wa-studio-sprig-r { right: 0; top: 0; height: 100%; width: 150px; }
+
+  /* 5. AUTUMN — Warm amber/crimson corner wash + delicate maple/twig silhouettes */
+  .wa-studio-frame-autumn {
+    box-shadow: inset 0 1px 0 rgba(251, 191, 36, 0.28), inset 0 0 22px rgba(234, 88, 12, 0.15);
+    background:
+      radial-gradient(ellipse at 0% 88%, rgba(249, 115, 22, 0.20), transparent 45%),
+      radial-gradient(ellipse at 100% 20%, rgba(220, 38, 38, 0.16), transparent 42%);
+  }
+
+  /* 6. FIREFLIES — Twilight emerald/gold glow + pulsing corner orbs */
+  @keyframes waStudioFireflyOrb {
+    0%, 100% { transform: scale(0.8); opacity: 0.28; }
+    50% { transform: scale(1.22); opacity: 0.92; }
+  }
+  .wa-studio-frame-fireflies {
+    box-shadow: inset 0 0 24px rgba(253, 230, 138, 0.11), inset 0 1px 0 rgba(167, 243, 208, 0.20);
+    background:
+      radial-gradient(ellipse at 0% 50%, rgba(20, 83, 45, 0.24), transparent 45%),
+      radial-gradient(ellipse at 100% 50%, rgba(253, 224, 71, 0.12), transparent 45%);
+  }
+  .wa-studio-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(1px);
+    animation: waStudioFireflyOrb 3.4s ease-in-out infinite;
+  }
+
+  /* 7. AURORA — Shifting boreal prism edge wash around inner glass bevel */
+  @keyframes waStudioAuroraEdge {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+  }
+  .wa-studio-frame-aurora {
+    box-shadow: inset 0 1px 0 var(--wa-studio-fx-accent-soft, rgba(94, 234, 212, 0.42)), inset 0 -1px 0 var(--wa-studio-fx-sec-soft, rgba(129, 140, 248, 0.32));
+    background: linear-gradient(100deg, var(--wa-studio-fx-accent-soft, rgba(45, 212, 191, 0.22)), transparent 26%, transparent 70%, var(--wa-studio-fx-sec-soft, rgba(129, 140, 248, 0.26)), rgba(244, 114, 182, 0.16));
+    background-size: 220% 100%;
+    animation: waStudioAuroraEdge 9s ease-in-out infinite;
+  }
+
+  /* 8. BOKEH — Soft out-of-focus pastel/amber light leak orbs tucked inside corners */
+  @keyframes waStudioBokehDrift {
+    0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.42; }
+    50% { transform: translate(8px, -4px) scale(1.12); opacity: 0.68; }
+  }
+  .wa-studio-frame-bokeh {
+    box-shadow: inset 0 1px 0 rgba(255, 244, 214, 0.24);
+  }
+  .wa-studio-bokeh-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(10px);
+    animation: waStudioBokehDrift 7.5s ease-in-out infinite;
+  }
+
+  /* Animated rare bubble micro-physics (Snow roof-slide, Rain drips, Sakura/Autumn shed, Firefly/Aurora/Bokeh sparks!) */
+  @keyframes waStudioDripFall {
+    0% { transform: translateY(0) scaleY(0.8); opacity: 0.9; }
+    22% { transform: translateY(4px) scaleY(1.25); opacity: 0.92; }
+    100% { transform: translateY(56px) scaleY(0.95); opacity: 0; }
+  }
+  @keyframes waStudioSnowSlide {
+    0% { transform: translate(0, 0) scale(1, 0.85); opacity: 0.95; }
+    28% { transform: translate(7px, 8px) scale(0.92, 1.05); opacity: 0.95; }
+    68% { transform: translate(14px, 34px) scale(0.75, 0.85); opacity: 0.72; }
+    100% { transform: translate(19px, 60px) scale(0.4, 0.4); opacity: 0; }
+  }
+  @keyframes waStudioSnowPuff {
+    0% { transform: translate(0, 0) scale(0.8); opacity: 0.9; }
+    100% { transform: translate(var(--dx, 14px), 44px) scale(0.25); opacity: 0; }
+  }
+  @keyframes waStudioPetalShed {
+    0% { transform: translate(0, 0) rotate(0deg); opacity: 0.95; }
+    35% { transform: translate(16px, 18px) rotate(68deg); opacity: 0.9; }
+    70% { transform: translate(-8px, 38px) rotate(145deg); opacity: 0.72; }
+    100% { transform: translate(14px, 64px) rotate(220deg); opacity: 0; }
+  }
+  @keyframes waStudioLeafShed {
+    0% { transform: translate(0, 0) rotate(-10deg); opacity: 0.95; }
+    33% { transform: translate(-15px, 20px) rotate(42deg); opacity: 0.92; }
+    66% { transform: translate(12px, 42px) rotate(-32deg); opacity: 0.78; }
+    100% { transform: translate(-6px, 68px) rotate(24deg); opacity: 0; }
+  }
+  @keyframes waStudioSparkRise {
+    0% { transform: translate(0, 0) scale(0.4); opacity: 0; }
+    24% { transform: translate(4px, -10px) scale(1.1); opacity: 0.95; }
+    100% { transform: translate(-8px, -46px) scale(0.35); opacity: 0; }
+  }
+  .wa-studio-drip {
+    position: absolute;
+    bottom: -4px;
+    width: 4.5px;
+    height: 7.5px;
+    border-radius: 50% 50% 60% 60%;
+    pointer-events: none;
+    z-index: 6;
+    animation: waStudioDripFall 1.15s cubic-bezier(0.32, 0, 0.72, 0.45) forwards;
+  }
+  .wa-studio-drip-rain { background: radial-gradient(circle at 35% 30%, #f0f9ff, #7dd3fc 70%, rgba(14,165,233,0.4)); }
+  .wa-studio-drip-snow { background: radial-gradient(circle at 35% 30%, #ffffff, #dbeafe 80%); }
+  .wa-studio-snow-clump {
+    position: absolute;
+    top: -4px;
+    width: 12px;
+    height: 6px;
+    border-radius: 6px 6px 4px 4px;
+    background: linear-gradient(to bottom, #ffffff, #dbeafe);
+    box-shadow: 0 2px 6px rgba(219, 234, 254, 0.55);
+    pointer-events: none;
+    z-index: 6;
+    animation: waStudioSnowSlide 1.35s cubic-bezier(0.36, 0, 0.72, 0.55) forwards;
+  }
+  .wa-studio-snow-puff {
+    position: absolute;
+    top: 2px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: rgba(241, 248, 255, 0.92);
+    pointer-events: none;
+    z-index: 6;
+    animation: waStudioSnowPuff 1.2s ease-out forwards;
+  }
+  .wa-studio-shed-petal {
+    position: absolute;
+    top: -4px;
+    width: 8px;
+    height: 6px;
+    border-radius: 65% 20% 65% 35%;
+    background: linear-gradient(135deg, #fff0f6, #ffadd0);
+    pointer-events: none;
+    z-index: 6;
+    animation: waStudioPetalShed 2.2s ease-in-out forwards;
+  }
+  .wa-studio-shed-leaf {
+    position: absolute;
+    top: -4px;
+    width: 9px;
+    height: 7px;
+    border-radius: 75% 15% 75% 15%;
+    background: linear-gradient(135deg, #fbbf24, #dc2626);
+    pointer-events: none;
+    z-index: 6;
+    animation: waStudioLeafShed 2.4s ease-in-out forwards;
+  }
+  .wa-studio-shed-spark {
+    position: absolute;
+    top: 2px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 6;
+    animation: waStudioSparkRise 1.75s ease-out forwards;
+  }
+  .wa-studio-spark-firefly { background: radial-gradient(circle, #fef08a, rgba(253, 224, 71, 0)); box-shadow: 0 0 8px #fde047; }
+  .wa-studio-spark-aurora { background: radial-gradient(circle, #e0f2fe, #5eead4 45%, rgba(129,140,248,0)); border-radius: 2px; transform: rotate(45deg); }
+  .wa-studio-spark-bokeh { width: 12px; height: 12px; background: radial-gradient(circle, rgba(254,240,138,0.65), rgba(255,255,255,0)); filter: blur(1.5px); }
+
+  /* Micro-Delight Animations */
+  @keyframes waStudioChatEnter {
+    from { opacity: 0.25; transform: translateY(10px) scale(0.992); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes waStudioSendPulse {
+    0% { box-shadow: 0 0 0 0 ${accentGlow}, 0 8px 28px rgba(0,0,0,0.28); }
+    50% { box-shadow: 0 0 0 10px rgba(56,217,169,0), 0 0 28px ${accentGlow}; }
+    100% { box-shadow: 0 0 0 0 rgba(56,217,169,0), 0 8px 28px rgba(0,0,0,0.28); }
+  }
+  @keyframes waStudioTypingWave {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.55; }
+    30% { transform: translateY(-4px); opacity: 1; }
+  }
+  @keyframes waStudioMsgPop {
+    0% { opacity: 0; transform: translateY(8px) scale(0.96); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  ${state.fx.chatEnterAnim ? `
+  .wa-studio-chat-enter #main [data-testid="conversation-panel-messages"],
+  .wa-studio-chat-enter #main [data-scroll-area="messages"] {
+    animation: waStudioChatEnter var(--wa-studio-anim-ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+  }` : ''}
+  .wa-studio-send-pulse {
+    animation: waStudioSendPulse 520ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+  .wa-studio-msg-pop {
+    animation: waStudioMsgPop 260ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  }
+  ${state.fx.typingWave ? `
+  [data-testid="typing-indicator"],
+  #main header [data-status="typing"],
+  .wa-studio-typing-wave {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: ${t.accent} !important;
+  }
+  .wa-studio-typing-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: ${t.accent};
+    display: inline-block;
+    animation: waStudioTypingWave 1.15s infinite ease-in-out;
+  }
+  .wa-studio-typing-dot:nth-child(2) { animation-delay: 0.14s; }
+  .wa-studio-typing-dot:nth-child(3) { animation-delay: 0.28s; }` : ''}
+
+  /* Zen Focus Mode — collapses sidebar smoothly */
+  html.wa-studio-focus #side,
+  html.wa-studio-focus [data-testid="chatlist-panel"] {
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    opacity: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 none transparent !important;
+    overflow: hidden !important;
+    pointer-events: none !important;
+  }
+
+  /* Privacy Blur Mode — blurs names, avatars & previews until hovered */
+  html.wa-studio-privacy #pane-side [data-testid="cell-frame-title"],
+  html.wa-studio-privacy #pane-side .chat-title,
+  html.wa-studio-privacy #pane-side .chat-preview,
+  html.wa-studio-privacy #pane-side [data-testid="last-msg-status"],
+  html.wa-studio-privacy #pane-side img,
+  html.wa-studio-privacy #main header span[title],
+  html.wa-studio-privacy #main header img,
+  html.wa-studio-privacy #main .selectable-text,
+  html.wa-studio-privacy #main .message-text {
+    filter: blur(7px) !important;
+    transition: filter 160ms ease !important;
+  }
+  html.wa-studio-privacy #pane-side [data-testid="cell-frame-container"]:hover *,
+  html.wa-studio-privacy #pane-side [role="listitem"]:hover *,
+  html.wa-studio-privacy #pane-side [role="row"]:hover *,
+  html.wa-studio-privacy #pane-side .chat-row:hover *,
+  html.wa-studio-privacy #main header:hover *,
+  html.wa-studio-privacy #main .message-in:hover *,
+  html.wa-studio-privacy #main .message-out:hover *,
+  html.wa-studio-privacy #main [data-msg-dir]:hover * {
+    filter: none !important;
+  }
+
+  ${packExtra}
+}
+`;
+}
+
+export class ThemeCompiler {
+  private styleEl: HTMLStyleElement | null = null;
+  private lastCss = '';
+
+  apply(state: StudioState, effective: EffectiveConfig): void {
+    document.documentElement.classList.toggle('wa-studio-enabled', state.enabled);
+    document.documentElement.classList.toggle('wa-studio-focus', state.enabled && state.ux.focusMode);
+    document.documentElement.classList.toggle('wa-studio-privacy', state.enabled && state.ux.privacyBlur);
+    document.documentElement.dataset.waStudioPack = state.pack;
+
+    const css = buildThemeCss(state, effective);
+    if (css === this.lastCss && this.styleEl?.isConnected) return;
+    this.lastCss = css;
+
+    if (!this.styleEl) {
+      this.styleEl = document.createElement('style');
+      this.styleEl.id = STYLE_ID;
+      this.styleEl.dataset.waStudio = 'true';
+    }
+    this.styleEl.textContent = css;
+    if (!this.styleEl.isConnected) {
+      (document.head || document.documentElement).appendChild(this.styleEl);
+    }
+  }
+
+  updateSheenCoords(xPercent: number, yPercent: number): void {
+    document.documentElement.style.setProperty('--wa-studio-sheen-x', `${xPercent.toFixed(1)}%`);
+    document.documentElement.style.setProperty('--wa-studio-sheen-y', `${yPercent.toFixed(1)}%`);
+  }
+
+  triggerChatEnter(): void {
+    const html = document.documentElement;
+    html.classList.remove('wa-studio-chat-enter');
+    void html.offsetWidth;
+    html.classList.add('wa-studio-chat-enter');
+    setTimeout(() => html.classList.remove('wa-studio-chat-enter'), 500);
+  }
+
+  triggerSendPulse(): void {
+    const pill = document.querySelector('#main footer > div');
+    if (!pill) return;
+    pill.classList.remove('wa-studio-send-pulse');
+    void (pill as HTMLElement).offsetWidth;
+    pill.classList.add('wa-studio-send-pulse');
+    setTimeout(() => pill.classList.remove('wa-studio-send-pulse'), 560);
+  }
+
+  dispose(): void {
+    this.styleEl?.remove();
+    this.styleEl = null;
+    this.lastCss = '';
+    document.documentElement.classList.remove('wa-studio-enabled', 'wa-studio-focus', 'wa-studio-privacy', 'wa-studio-chat-enter');
+  }
+}
+
+export const themeCompiler = new ThemeCompiler();
