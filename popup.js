@@ -139,9 +139,12 @@ async function renderSettings() {
   chk("globalWpBlur", s.globalWallpaper?.blur ?? false);
   val("chatBgTintColor", s.chatBgTintColor || WA_DEFAULTS.chatBgTintColor);
   rng("chatBgTintOpacity", s.chatBgTintOpacity ?? 0, "chatBgTintVal");
+  rng("chatBgZoom", s.chatBgZoom ?? 100, "chatBgZoomVal");
+  chk("autoCropWallpaperBars", s.autoCropWallpaperBars !== false);
 
   val("sidebarTintColor", s.sidebarTintColor || WA_DEFAULTS.sidebarTintColor);
   rng("sidebarTintOpacity", s.sidebarTintOpacity ?? 0, "sidebarTintVal");
+  rng("sidebarBgZoom", s.sidebarBgZoom ?? 100, "sidebarBgZoomVal");
   chk("blurSidebar", s.blurSidebar ?? false);
   rng("sidebarBlurIntensity", s.sidebarBlurIntensity ?? 8, "sidebarBlurVal");
   val("sidebarColor", s.sidebarColor || WA_DEFAULTS.sidebarColor);
@@ -331,8 +334,11 @@ function readSettingsFromUI() {
     globalWallpaper,
     chatBgTintColor: getVal("chatBgTintColor"),
     chatBgTintOpacity: parseInt(getVal("chatBgTintOpacity"), 10),
+    chatBgZoom: parseInt(getVal("chatBgZoom"), 10),
+    autoCropWallpaperBars: getBool("autoCropWallpaperBars"),
     sidebarTintColor: getVal("sidebarTintColor"),
     sidebarTintOpacity: parseInt(getVal("sidebarTintOpacity"), 10),
+    sidebarBgZoom: parseInt(getVal("sidebarBgZoom"), 10),
     blurSidebar: getBool("blurSidebar"),
     sidebarBlurIntensity: parseInt(getVal("sidebarBlurIntensity"), 10),
     sidebarColor: getVal("sidebarColor"),
@@ -687,7 +693,9 @@ function setupListeners() {
     ["chatlistHeaderOpacity", "chatlistHeaderOpacityVal"],
     ["chatlistHeaderBlur", "chatlistHeaderBlurVal"],
     ["chatBgTintOpacity", "chatBgTintVal"],
+    ["chatBgZoom", "chatBgZoomVal"],
     ["sidebarTintOpacity", "sidebarTintVal"],
+    ["sidebarBgZoom", "sidebarBgZoomVal"],
     ["sidebarBlurIntensity", "sidebarBlurVal"],
     ["chatCardOpacity", "chatCardOpacityVal"],
     ["chatCardBlurIntensity", "chatCardBlurIntensityVal"],
@@ -709,7 +717,7 @@ function setupListeners() {
     "enabled", "outBubbleColor", "blurOutBubble", "inBubbleColor", "blurInBubble",
     "hideTranslucentTails", "glassRim", "autoTextContrast",
     "fontFamily", "headerColor", "composeFooterColor", "composeBoxColor", "navStripColor",
-    "chatlistHeaderColor", "globalWpBlur", "chatBgTintColor", "sidebarTintColor",
+    "chatlistHeaderColor", "globalWpBlur", "chatBgTintColor", "autoCropWallpaperBars", "sidebarTintColor",
     "blurSidebar", "sidebarColor", "chatCardBgColor", "chatCardBlur",
     "floatingCards", "zenUiMode", "hideGetAppBanner",
     "livePreview", "chatAnimations", "startupAnimation",

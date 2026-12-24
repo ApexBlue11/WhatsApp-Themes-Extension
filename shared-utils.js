@@ -53,9 +53,12 @@ const WA_DEFAULTS = {
   globalWallpaper:         null,
   chatBgTintColor:         "#0b141a",
   chatBgTintOpacity:       0,
+  chatBgZoom:              100,
   sidebarWallpaper:        null,
   sidebarTintColor:        "#111b21",
   sidebarTintOpacity:      0,
+  sidebarBgZoom:           100,
+  autoCropWallpaperBars:   true,
   blurSidebar:             false,
   sidebarBlurIntensity:    8,
   sidebarColor:            "#111b21",
@@ -320,6 +323,7 @@ function sanitizeThemeSettings(raw) {
     navStripOpacity: [0, 100], navStripBlur: [0, 30],
     chatlistHeaderOpacity: [0, 100], chatlistHeaderBlur: [0, 30],
     chatBgTintOpacity: [0, 85], sidebarTintOpacity: [0, 100],
+    chatBgZoom: [100, 200], sidebarBgZoom: [100, 200],
     sidebarBlurIntensity: [2, 30], chatCardOpacity: [0, 100],
     chatCardBlurIntensity: [2, 20], weatherDensity: [10, 100],
     weatherDripRate: [0, 100], weatherSnowPile: [10, 100],
@@ -329,7 +333,7 @@ function sanitizeThemeSettings(raw) {
     "enabled", "blurOutBubble", "blurInBubble", "hideTranslucentTails",
     "blurSidebar", "chatCardBlur", "floatingCards", "glassRim",
     "autoTextContrast", "zenUiMode", "chatAnimations", "weatherBubbleFX",
-    "sidebarWeatherCards",
+    "sidebarWeatherCards", "autoCropWallpaperBars",
     "hideGetAppBanner", "pauseVideoWhenHidden", "pauseVideoWhenUnfocused",
     "performanceMode", "livePreview",
   ]);
@@ -355,6 +359,184 @@ function sanitizeThemeSettings(raw) {
     }
   }
   return out;
+}
+
+/**
+ * Detects uniform baked-in letterbox/pillarbox/transparent matte bars on an image
+ * (black, near-black JPEG noise, white, grey, or alpha=0 padding) so images always
+ * fill the sidebar and chat pane without empty borders.
+ * Returns normalized inset fractions `{ left, right, top, bottom, natW, natH }` or `null`.
+ */
+function detectSolidBarsFromImageData(rgba, w, h, { maxFrac = 0.35, colorTol = 18, maxStd = 11, maxBarSat = 28, minEdgeJump = 24, minFrac = 0.025 } = {}) {
+  if (!rgba || w < 16 || h < 16) return null;
+
+  const pxAt = (x, y) => {
+    const i = (y * w + x) * 4;
+    return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
+  };
+
+  const sampleLineStats = (isRow, idx) => {
+    const len = isRow ? w : h;
+    const step = Math.max(1, Math.floor(len / 64));
+    let n = 0;
+    let sumR = 0, sumG = 0, sumB = 0, transparentCount = 0;
+    for (let k = 0; k < len; k += step) {
+      const [r, g, b, a] = isRow ? pxAt(k, idx) : pxAt(idx, k);
+      n++;
+      if (a < 24) { transparentCount++; continue; }
+      sumR += r; sumG += g; sumB += b;
+    }
+    const opaque = n - transparentCount;
+    if (opaque === 0 || transparentCount / n >= 0.9) {
+      return { transparent: true, r: 0, g: 0, b: 0, std: 0, len: n, transparentFrac: transparentCount / n };
+    }
+    const mr = sumR / opaque, mg = sumG / opaque, mb = sumB / opaque;
+    let varSum = 0;
+    for (let k = 0; k < len; k += step) {
+      const [r, g, b, a] = isRow ? pxAt(k, idx) : pxAt(idx, k);
+      if (a < 24) continue;
+      const dr = r - mr, dg = g - mg, db = b - mb;
+      varSum += (dr * dr + dg * dg + db * db) / 3;
+    }
+    return { transparent: false, r: mr, g: mg, b: mb, std: Math.sqrt(varSum / opaque), len: n, transparentFrac: transparentCount / n };
+  };
+
+  const matchesSeed = (line, seed) => {
+    if (seed.transparent) return line.transparent || line.transparentFrac >= 0.88;
+    if (line.transparent) return true;
+    const dist = Math.hypot(line.r - seed.r, line.g - seed.g, line.b - seed.b);
+    return dist <= colorTol && line.std <= maxStd;
+  };
+
+  const scanSide = (isRow, fromStart) => {
+    const dim = isRow ? h : w;
+    const limit = Math.floor(dim * maxFrac);
+    const seedIdx = fromStart ? 0 : dim - 1;
+    const seed = sampleLineStats(isRow, seedIdx);
+    if (!seed.transparent) {
+      const sat = Math.max(seed.r, seed.g, seed.b) - Math.min(seed.r, seed.g, seed.b);
+      if (seed.std > maxStd || sat > maxBarSat) return 0;
+    }
+
+    let count = 0;
+    for (let off = 0; off < limit; off++) {
+      const idx = fromStart ? off : dim - 1 - off;
+      const st = sampleLineStats(isRow, idx);
+      if (matchesSeed(st, seed)) count = off + 1;
+      else break;
+    }
+
+    if (count / dim < minFrac || count >= limit) return 0;
+
+    // Require an actual content jump right past the detected bar so smooth solid/dark gradients aren't falsely cropped.
+    if (!seed.transparent) {
+      const probeEnd = Math.min(dim - 1, count + Math.max(2, Math.round(dim * 0.04)));
+      let maxJump = 0;
+      for (let off = count; off <= probeEnd; off++) {
+        const idx = fromStart ? off : dim - 1 - off;
+        const st = sampleLineStats(isRow, idx);
+        if (st.transparent) continue;
+        const dist = Math.hypot(st.r - seed.r, st.g - seed.g, st.b - seed.b);
+        maxJump = Math.max(maxJump, dist, st.std * 1.4);
+      }
+      if (maxJump < minEdgeJump) return 0;
+    }
+    return count / dim;
+  };
+
+  const top = scanSide(true, true);
+  const bottom = scanSide(true, false);
+  const left = scanSide(false, true);
+  const right = scanSide(false, false);
+
+  if (top + bottom + left + right < minFrac) return null;
+  // Never leave less than 40% of either axis
+  if (top + bottom > 0.6 || left + right > 0.6) return null;
+  return {
+    left: Number(left.toFixed(4)),
+    right: Number(right.toFixed(4)),
+    top: Number(top.toFixed(4)),
+    bottom: Number(bottom.toFixed(4)),
+  };
+}
+
+function detectImageSolidBars(imgOrBitmap, maxProbe = 160) {
+  try {
+    const natW = imgOrBitmap?.naturalWidth || imgOrBitmap?.width || 0;
+    const natH = imgOrBitmap?.naturalHeight || imgOrBitmap?.height || 0;
+    if (natW < 32 || natH < 32) return null;
+    const scale = Math.min(1, maxProbe / Math.max(natW, natH));
+    const pw = Math.max(16, Math.round(natW * scale));
+    const ph = Math.max(16, Math.round(natH * scale));
+    const canvas = createCanvasElement(pw, ph);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(imgOrBitmap, 0, 0, pw, ph);
+    const data = ctx.getImageData(0, 0, pw, ph).data;
+    const bars = detectSolidBarsFromImageData(data, pw, ph);
+    if (!bars) return null;
+    return { ...bars, natW, natH };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes exact GPU transform `{ scale, tx, ty }` so an image covered inside `(viewW, viewH)`
+ * pushes all detected letterbox/pillarbox bars outside the container while preserving max framing.
+ */
+function computeCoverFillTransform(viewW, viewH, natW, natH, bars, { blurPx = 0, manualZoomPct = 100 } = {}) {
+  const blurOverscan = blurPx > 0 ? (1 + blurPx * 0.014) : 1;
+  const manualScale = clamp(manualZoomPct ?? 100, 100, 200) / 100;
+
+  if (!bars || !viewW || !viewH || !natW || !natH) {
+    return { scale: Number((blurOverscan * manualScale).toFixed(4)), tx: 0, ty: 0 };
+  }
+
+  const cw = Math.max(0.4, 1 - (bars.left || 0) - (bars.right || 0));
+  const ch = Math.max(0.4, 1 - (bars.top || 0) - (bars.bottom || 0));
+  const imgAspect = natW / natH;
+  const viewAspect = viewW / viewH;
+
+  // Dimensions of the image under standard `cover` sizing before our transform
+  let renW, renH;
+  if (imgAspect > viewAspect) {
+    renH = viewH;
+    renW = viewH * imgAspect;
+  } else {
+    renW = viewW;
+    renH = viewW / imgAspect;
+  }
+
+  // Exact minimum uniform scale so the bar-free content rectangle covers 100% of (viewW, viewH)
+  const scaleX = viewW / (renW * cw);
+  const scaleY = viewH / (renH * ch);
+  const barScale = Math.max(1, scaleX, scaleY);
+  const totalScale = barScale * blurOverscan * manualScale;
+
+  // Shift content rectangle center toward viewport center, clamped so bars never re-enter
+  const contentCx = ((bars.left || 0) + (1 - (bars.right || 0))) * 0.5;
+  const contentCy = ((bars.top || 0) + (1 - (bars.bottom || 0))) * 0.5;
+  const idealTx = (0.5 - contentCx) * renW * totalScale;
+  const idealTy = (0.5 - contentCy) * renH * totalScale;
+
+  const contentLeftScaled = -renW * totalScale * 0.5 + (bars.left || 0) * renW * totalScale;
+  const contentRightScaled = -renW * totalScale * 0.5 + (1 - (bars.right || 0)) * renW * totalScale;
+  const maxTx = (-viewW * 0.5) - contentLeftScaled;
+  const minTx = (viewW * 0.5) - contentRightScaled;
+  const tx = minTx <= maxTx ? clamp(idealTx, minTx, maxTx) : 0;
+
+  const contentTopScaled = -renH * totalScale * 0.5 + (bars.top || 0) * renH * totalScale;
+  const contentBottomScaled = -renH * totalScale * 0.5 + (1 - (bars.bottom || 0)) * renH * totalScale;
+  const maxTy = (-viewH * 0.5) - contentTopScaled;
+  const minTy = (viewH * 0.5) - contentBottomScaled;
+  const ty = minTy <= maxTy ? clamp(idealTy, minTy, maxTy) : 0;
+
+  return {
+    scale: Number(totalScale.toFixed(4)),
+    tx: Math.round(tx),
+    ty: Math.round(ty),
+  };
 }
 
 function formatBytes(bytes) {

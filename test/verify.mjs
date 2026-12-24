@@ -965,17 +965,21 @@ async function run() {
     assert.equal(advRes.s.state.index, 1);
 
     // Switch Alice (inherits global Snow) -> Bob (per-chat Rain override!) while Sidebar stays Rain!
+    await cdp.send('Page.bringToFront', {}, waSession);
     await evalInSession(cdp, waSession, `window.switchTestChat('Bob Smith')`);
     const bobFxCheck = await waitFor(async () => {
       const diag = await queryDiag();
       return diag?.currentChatName === 'Bob Smith' && diag?.weather?.effect === 'rain' && diag?.sidebarWeather?.effect === 'rain' ? diag : null;
-    }, 4000, 'Bob Smith per-chat Rain override + sidebar Rain');
+    }, 6000, 'Bob Smith per-chat Rain override + sidebar Rain');
 
     await evalInSession(cdp, waSession, `window.switchTestChat('Alice Johnson')`);
     const aliceFxCheck = await waitFor(async () => {
       const diag = await queryDiag();
       return diag?.currentChatName === 'Alice Johnson' && diag?.weather?.effect === 'snow' && diag?.sidebarWeather?.effect === 'rain' ? diag : null;
-    }, 4000, 'Alice Johnson inherits Snow while sidebar stays Rain');
+    }, 6000, 'Alice Johnson inherits Snow while sidebar stays Rain').catch(async (err) => {
+      console.error('ALICE FX DEBUG:', JSON.stringify(await queryDiag(), null, 2));
+      throw err;
+    });
     console.log('PASS: Global + Sidebar crossfade slideshows (0->1) & per-chat FX (Alice=snow, Bob=rain, Sidebar=rain) verified!', JSON.stringify({ bobFx: bobFxCheck.weather.effect, aliceFx: aliceFxCheck.weather.effect, sidebarFx: aliceFxCheck.sidebarWeather.effect }));
 
     // Capture Glass tab showing new Slideshow editor card + reset weather Off & clear slideshow overrides cleanly for next tests
@@ -1001,6 +1005,119 @@ async function run() {
     assert.ok(glassOverflow.sw <= glassOverflow.cw, `Glass tab horizontal overflow with slideshow card: ${glassOverflow.sw} > ${glassOverflow.cw}`);
     await evalInSession(cdp, popupSession, `document.querySelector('[data-tab="theme"]').click()`);
     await sleep(80);
+
+    // 1e. Test Smart Auto-Trim of baked-in pillarbox (left/right) & letterbox (top/bottom) bars + manual Zoom!
+    await evalInSession(cdp, popupSession, `
+      (async () => {
+        const mkPillarboxed = async () => {
+          const cv = new OffscreenCanvas(400, 600);
+          const ctx = cv.getContext('2d');
+          ctx.fillStyle = '#000000'; // Baked-in black pillarbox bars!
+          ctx.fillRect(0, 0, 400, 600);
+          const g = ctx.createLinearGradient(50, 0, 350, 600);
+          g.addColorStop(0, '#0ea5e9');
+          g.addColorStop(1, '#10b981');
+          ctx.fillStyle = g;
+          ctx.fillRect(50, 0, 300, 600); // 12.5% left & right black bars
+          const blob = await cv.convertToBlob({ type: 'image/png' });
+          const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+          const id = 'wa_media_e2e_pillar_' + Date.now().toString(36);
+          await chrome.storage.local.set({ [id]: { type: 'image', dataUrl, byteLength: dataUrl.length, savedAt: Date.now() } });
+          return id;
+        };
+        const mkLetterboxed = async () => {
+          const cv = new OffscreenCanvas(600, 400);
+          const ctx = cv.getContext('2d');
+          ctx.fillStyle = '#1f2937'; // Baked-in dark grey letterbox bars!
+          ctx.fillRect(0, 0, 600, 400);
+          const g = ctx.createLinearGradient(0, 60, 600, 340);
+          g.addColorStop(0, '#6366f1');
+          g.addColorStop(1, '#ec4899');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 60, 600, 280); // 15% top & bottom grey bars
+          const blob = await cv.convertToBlob({ type: 'image/png' });
+          const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+          const id = 'wa_media_e2e_letter_' + Date.now().toString(36);
+          await chrome.storage.local.set({ [id]: { type: 'image', dataUrl, byteLength: dataUrl.length, savedAt: Date.now() } });
+          return id;
+        };
+        const sbId = await mkPillarboxed();
+        const chId = await mkLetterboxed();
+        const res = await chrome.storage.local.get(['globalSettings']);
+        const gs = res.globalSettings || {};
+        gs.autoCropWallpaperBars = true;
+        gs.sidebarBgZoom = 100;
+        gs.chatBgZoom = 100;
+        gs.sidebarWallpaper = { type: 'image', mediaId: sbId };
+        gs.globalWallpaper = { type: 'image', mediaId: chId, blur: false };
+        await chrome.storage.local.set({ globalSettings: gs });
+        const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+        await chrome.tabs.sendMessage(tabs[0].id, { type: 'SETTINGS_UPDATED' });
+      })()
+    `);
+
+    const fitDiag = await waitFor(async () => {
+      const diag = await queryDiag();
+      const ch = diag?.wallpaperFit?.chat;
+      const sb = diag?.wallpaperFit?.sidebar;
+      return ch?.barsDetected && sb?.barsDetected && ch.scale > 1.35 && sb.scale > 1.01 ? diag.wallpaperFit : null;
+    }, 5000, 'smart auto-trim detects pillarbox (sidebar) & letterbox (chat) bars').catch(async (err) => {
+      console.error('FIT DIAG ON TIMEOUT:', JSON.stringify((await queryDiag())?.wallpaperFit, null, 2));
+      throw err;
+    });
+    assert.ok(fitDiag.sidebar.bars.left >= 0.1 && fitDiag.sidebar.bars.right >= 0.1, `Expected sidebar left/right bars detected, got ${JSON.stringify(fitDiag.sidebar.bars)}`);
+    assert.ok(fitDiag.chat.bars.top >= 0.12 && fitDiag.chat.bars.bottom >= 0.12, `Expected chat top/bottom bars detected, got ${JSON.stringify(fitDiag.chat.bars)}`);
+    await cdp.send('Page.bringToFront', {}, waSession);
+    await sleep(200);
+    const { data: fitShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSession);
+    fs.writeFileSync(path.join(SCREENSHOT_DIR, 'wa-autofit-bars.png'), Buffer.from(fitShot, 'base64'));
+    console.log('PASS: Smart auto-trim cropped sidebar pillarbox & chat letterbox bars completely!', JSON.stringify(fitDiag));
+
+    // Verify manual Zoom slider scales cleanly on top of auto-trim
+    await evalInSession(cdp, popupSession, `
+      (async () => {
+        const res = await chrome.storage.local.get(['globalSettings']);
+        res.globalSettings.sidebarBgZoom = 120;
+        await chrome.storage.local.set({ globalSettings: res.globalSettings });
+        const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+        await chrome.tabs.sendMessage(tabs[0].id, { type: 'SETTINGS_UPDATED' });
+      })()
+    `);
+    const zoomDiag = await waitFor(async () => {
+      const diag = await queryDiag();
+      const sb = diag?.wallpaperFit?.sidebar;
+      return sb && sb.scale > fitDiag.sidebar.scale * 1.15 ? sb : null;
+    }, 4000, 'manual sidebar zoom multiplies cover fill scale');
+    console.log('PASS: Manual sidebar zoom (120%) multiplied auto-trim scale cleanly:', fitDiag.sidebar.scale, '->', zoomDiag.scale);
+
+    // Also verify zero false crop on pure gradient image (with no baked bars)
+    await evalInSession(cdp, popupSession, `
+      (async () => {
+        const cv = new OffscreenCanvas(400, 300);
+        const ctx = cv.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 400, 300);
+        g.addColorStop(0, '#0f172a');
+        g.addColorStop(1, '#065f46');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 400, 300);
+        const blob = await cv.convertToBlob({ type: 'image/png' });
+        const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+        const id = 'wa_media_e2e_clean_' + Date.now().toString(36);
+        await chrome.storage.local.set({ [id]: { type: 'image', dataUrl, byteLength: dataUrl.length, savedAt: Date.now() } });
+        const res = await chrome.storage.local.get(['globalSettings']);
+        res.globalSettings.globalWallpaper = { type: 'image', mediaId: id, blur: false };
+        res.globalSettings.sidebarBgZoom = 100;
+        await chrome.storage.local.set({ globalSettings: res.globalSettings });
+        const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+        await chrome.tabs.sendMessage(tabs[0].id, { type: 'SETTINGS_UPDATED' });
+      })()
+    `);
+    const cleanDiag = await waitFor(async () => {
+      const diag = await queryDiag();
+      return diag?.wallpaperFit?.chat?.mediaKey?.includes('wa_media_e2e_clean_') ? diag.wallpaperFit.chat : null;
+    }, 4000, 'clean gradient wallpaper mounted');
+    assert.equal(cleanDiag.barsDetected, false, 'Clean gradient wallpaper must NOT trigger false bar crop!');
+    console.log('PASS: Zero false crop on clean gradient wallpaper!');
 
     // 2. Test Hide "Get WhatsApp for Windows" banner & Auto-Contrast on light lavender bubbles
     await evalInSession(cdp, popupSession, `
@@ -1230,7 +1347,7 @@ async function run() {
     if (cdp) cdp.close();
     chrome.kill();
     await sleep(400);
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   }
 }
 

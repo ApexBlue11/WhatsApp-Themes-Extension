@@ -1,6 +1,6 @@
-# WhatsApp Themes v3
+# WhatsApp Themes v3.1
 
-> **High-performance glassmorphism themes, Antigravity Zen UI, multi-image crossfade slideshows (global, per-chat & sidebar), scroll-locked Snow/Rain Weather FX (per-chat & sidebar), startup splash, and instant-cached video wallpapers for WhatsApp Web.**
+> **High-performance glassmorphism themes, Antigravity Zen UI, multi-image crossfade slideshows (global, per-chat & sidebar), smart full-bleed auto-trim bar cropping & zoom, scroll-locked Snow/Rain Weather FX (per-chat & sidebar), startup splash, and instant-cached video wallpapers for WhatsApp Web.**
 
 [![Download ZIP](https://img.shields.io/badge/Download-ZIP-orange?style=for-the-badge&logo=github)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/archive/refs/heads/main.zip)
 [![Download Installer](https://img.shields.io/badge/Download-Installer.bat-blue?style=for-the-badge&logo=windows)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/raw/main/install.bat?download=)
@@ -12,6 +12,13 @@ To install without downloading any executables or triggering Antivirus/SmartScre
 ```powershell
 irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension/main/install.ps1 | iex
 ```
+
+## What's New in v3.1.0
+
+- **Smart Full-Bleed Cover & Auto-Trim Empty Bars:**
+  - Automatically detects and crops baked-in neutral black, near-black, grey, white, or transparent letterbox/pillarbox bars non-destructively at runtime (`detectSolidBarsFromImageData` + exact `computeCoverFillTransform` math) so images always fill the entire sidebar and chat pane without empty margins — including existing uploaded wallpapers.
+  - Enforces full-bleed `cover` rules across single images, slideshow `<img>` layers, and video wallpapers with dynamic blur overscan (`1 + blurPx * 0.014`) and `ResizeObserver` updates on window resize.
+  - Adds **Zoom (`100%–200%`)** sliders for global Chat BG, Sidebar BG, and per-chat wallpapers (plus an **Auto-trim empty bars** toggle in the `Glass` tab) for fine-tuning textured or decorative frames.
 
 ## What's New in v3.0.0
 
@@ -79,7 +86,7 @@ Both chat and sidebar wallpapers (image and video) inject dedicated elements at 
 
 Main files:
 
-- `manifest.json` — MV3 manifest (`v3.0.0`), permissions, `document_start` splash + `document_idle` content scripts
+- `manifest.json` — MV3 manifest (`v3.1.0`), permissions, `document_start` splash + `document_idle` content scripts
 - `startup.js` — zero-blur animated startup splash screen
 - `shared-utils.js` — defaults, presets, WCAG 2.1 contrast solver, schema sanitizer, image/video/slideshow optimizer (`WA_SLIDESHOW_MAX_IMAGES = 30`), split storage & LRU URL manager (`maxCache = 24`)
 - `content.js` — WDS transparency/single-border engine, diffed settings fast-path, scoped observers, dual-layer crossfade slideshow controller, video pool, animations, dual scroll-locked Weather FX v3 engine, and glass per-chat modal

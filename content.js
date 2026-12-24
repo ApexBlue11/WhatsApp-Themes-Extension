@@ -88,8 +88,10 @@ const videoPool = new Map(); // mediaKey -> HTMLVideoElement (LRU cache)
 const bubbleBgCache = new WeakMap();
 const stampedBgElements = new Set();
 const slideshowIndexMemory = new Map(); // key -> last slide index
+const detectedBarsCache = new Map(); // mediaKey -> { left, right, top, bottom, natW, natH } | null
 let chatSlideshowCtrl = null;
 let sidebarSlideshowCtrl = null;
+let chatBgResizeObserver = null;
 
 // rAF / hidden-tab batch scheduler state
 const pendingBubbles = new Set();
@@ -459,6 +461,7 @@ function syncSidebarMediaGeometry() {
     sidebarOverlay.style.left = '0px';
     sidebarOverlay.style.right = '0px';
     sidebarOverlay.style.width = '100%';
+    refreshOverlaySmartFill(sidebarOverlay);
     return;
   }
   const sideEl = document.querySelector(SEL.sidebarFull);
@@ -467,11 +470,12 @@ function syncSidebarMediaGeometry() {
   const sRect = sideEl.getBoundingClientRect();
   const nRect = navStripEl?.isConnected ? navStripEl.getBoundingClientRect() : null;
   const leftEdge = nRect ? Math.min(nRect.left, sRect.left) : sRect.left;
-  const leftPx = Math.max(0, Math.round(leftEdge - cRect.left));
-  const rightPx = Math.max(leftPx, Math.round(sRect.right - cRect.left));
+  const leftPx = Math.max(0, Math.floor(leftEdge - cRect.left));
+  const rightPx = Math.max(leftPx, Math.ceil(sRect.right - leftEdge) + leftPx);
   sidebarOverlay.style.left = `${leftPx}px`;
   sidebarOverlay.style.right = 'auto';
   sidebarOverlay.style.width = `${rightPx - leftPx}px`;
+  refreshOverlaySmartFill(sidebarOverlay);
 }
 
 function detectCurrentChatName() {
@@ -1165,13 +1169,32 @@ function applyGlobalCSS() {
       70%  { transform: translateX(-50%) scale(1.0); opacity: 0.96; }
       100% { transform: translateX(-50%) scale(1.12, 1.38); opacity: 0.98; }
     }
-    .wa-wp-slide-layer {
+    .wa-wp-media,
+    .wa-wp-poster {
       position: absolute !important;
       inset: 0 !important;
       width: 100% !important;
       height: 100% !important;
-      object-fit: cover !important;
+      min-width: 100% !important;
+      min-height: 100% !important;
+      max-width: none !important;
+      max-height: none !important;
       pointer-events: none !important;
+      transform-origin: center center !important;
+    }
+    img.wa-wp-media,
+    video.wa-wp-media,
+    .wa-wp-slide-layer {
+      object-fit: cover !important;
+      object-position: center center !important;
+    }
+    div.wa-wp-media,
+    div.wa-wp-poster {
+      background-size: cover !important;
+      background-position: center center !important;
+      background-repeat: no-repeat !important;
+    }
+    .wa-wp-slide-layer {
       will-change: opacity;
     }
     .wa-weather-cap {
@@ -1747,7 +1770,7 @@ window.waThemesDiagnostic = function waThemesDiagnostic() {
   const bubblesCount = document.querySelectorAll(SEL.bubbleSelectors.join(',')).length;
 
     return {
-      version: '3.0.0',
+      version: '3.1.0',
       enabled: !!globalSettings.enabled,
       performanceMode: !!globalSettings.performanceMode,
       currentChatName,
@@ -1773,6 +1796,11 @@ window.waThemesDiagnostic = function waThemesDiagnostic() {
       domWeatherCapsCount: document.querySelectorAll('.wa-weather-cap').length,
       chatSlideshow: chatSlideshowCtrl ? chatSlideshowCtrl.getState() : null,
       sidebarSlideshow: sidebarSlideshowCtrl ? sidebarSlideshowCtrl.getState() : null,
+      wallpaperFit: {
+        autoCropBars: globalSettings.autoCropWallpaperBars !== false,
+        chat: getOverlayFillDiagnostic(bgOverlay),
+        sidebar: getOverlayFillDiagnostic(sidebarOverlay),
+      },
       lastBatchMs,
       perf: {
         observerChecksSkipped,
@@ -1821,10 +1849,11 @@ function getSlideshowSig(slides, cfg) {
   return `slides:${ids}`;
 }
 
-function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, config, blurPx = 0 }) {
+function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, config, blurPx = 0, manualZoomPct = 100 }) {
   const validSlides = (slides || []).filter((s) => s?.mediaId || s?.data);
   let cfg = normalizeSlideshowConfig(config);
   let currentBlurPx = blurPx;
+  let currentZoomPct = clamp(manualZoomPct ?? 100, 100, 200);
   let disposed = false;
   let timerId = null;
   let transitioning = false;
@@ -1840,10 +1869,11 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
     img.decoding = 'async';
     img.style.opacity = '0';
     img.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
-    if (currentBlurPx > 0) {
-      img.style.filter = `blur(${currentBlurPx}px)`;
-      img.style.transform = 'scale(1.06)';
-    }
+    applyFillTransformToNode(img, overlay, {
+      blurPx: currentBlurPx,
+      manualZoomPct: currentZoomPct,
+      bars: null,
+    });
     return img;
   };
 
@@ -1904,6 +1934,15 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
     }
     if (disposed || !overlay.isConnected) return false;
 
+    const slideKey = slide.mediaId || `slide:${safeIdx}`;
+    const bars = getOrDetectBarsForElement(slideKey, target);
+    target._waMediaKey = slideKey;
+    applyFillTransformToNode(target, overlay, {
+      blurPx: currentBlurPx,
+      manualZoomPct: currentZoomPct,
+      bars,
+    });
+
     if (instant) {
       front.style.opacity = '1';
       back.style.opacity = '0';
@@ -1947,18 +1986,18 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
     }
   }
 
-  function updateConfig(nextConfig, nextBlurPx) {
+  function updateConfig(nextConfig, nextBlurPx, nextZoomPct = currentZoomPct) {
     cfg = normalizeSlideshowConfig(nextConfig);
     currentBlurPx = nextBlurPx;
+    currentZoomPct = clamp(nextZoomPct ?? 100, 100, 200);
     for (const img of [layerA, layerB]) {
       img.style.transition = `opacity ${cfg.transitionMs}ms ease-in-out`;
-      if (currentBlurPx > 0) {
-        img.style.filter = `blur(${currentBlurPx}px)`;
-        img.style.transform = 'scale(1.06)';
-      } else {
-        img.style.filter = '';
-        img.style.transform = '';
-      }
+      const bars = img._waMediaKey ? detectedBarsCache.get(img._waMediaKey) : null;
+      applyFillTransformToNode(img, overlay, {
+        blurPx: currentBlurPx,
+        manualZoomPct: currentZoomPct,
+        bars,
+      });
     }
     scheduleNext();
   }
@@ -2010,6 +2049,10 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
 }
 
 function removeBackgroundOverlay({ destroyVideos = false } = {}) {
+  if (chatBgResizeObserver) {
+    chatBgResizeObserver.disconnect();
+    chatBgResizeObserver = null;
+  }
   if (chatSlideshowCtrl) {
     chatSlideshowCtrl.destroy();
     chatSlideshowCtrl = null;
@@ -2042,16 +2085,89 @@ function removeBackgroundOverlay({ destroyVideos = false } = {}) {
   }
 }
 
-function updateOverlayFilterAndTint(overlay, blurPx, tintColor, tintOpacity) {
-  overlay.querySelectorAll('.wa-wp-media, .wa-wp-poster').forEach((node) => {
-    if (blurPx > 0) {
-      node.style.filter = `blur(${blurPx}px)`;
-      node.style.transform = 'scale(1.06)';
-    } else {
-      node.style.filter = '';
-      node.style.transform = '';
-    }
+function getOrDetectBarsForElement(mediaKey, imgOrCanvas) {
+  if (!mediaKey || !imgOrCanvas) return null;
+  if (detectedBarsCache.has(mediaKey)) return detectedBarsCache.get(mediaKey);
+  const bars = detectImageSolidBars(imgOrCanvas);
+  detectedBarsCache.set(mediaKey, bars || null);
+  return bars || null;
+}
+
+function probeAndApplyBarsFromUrl(mediaKey, url, overlay) {
+  if (!mediaKey || !url || !overlay?.isConnected) return;
+  if (detectedBarsCache.has(mediaKey)) {
+    refreshOverlaySmartFill(overlay);
+    return;
+  }
+  const probe = new Image();
+  probe.decoding = 'async';
+  probe.onload = () => {
+    getOrDetectBarsForElement(mediaKey, probe);
+    if (overlay.isConnected) refreshOverlaySmartFill(overlay);
+  };
+  probe.onerror = () => {
+    detectedBarsCache.set(mediaKey, null);
+  };
+  probe.src = url;
+}
+
+function applyFillTransformToNode(node, overlay, { blurPx = 0, manualZoomPct = 100, bars = null } = {}) {
+  if (!node) return;
+  const effectiveBars = globalSettings.autoCropWallpaperBars !== false ? bars : null;
+  const viewW = overlay?.clientWidth || overlay?.getBoundingClientRect?.().width || 0;
+  const viewH = overlay?.clientHeight || overlay?.getBoundingClientRect?.().height || 0;
+  const natW = effectiveBars?.natW || node.naturalWidth || node.videoWidth || 0;
+  const natH = effectiveBars?.natH || node.naturalHeight || node.videoHeight || 0;
+  const { scale, tx, ty } = computeCoverFillTransform(viewW, viewH, natW, natH, effectiveBars, {
+    blurPx,
+    manualZoomPct,
   });
+
+  node.style.filter = blurPx > 0 ? `blur(${blurPx}px)` : '';
+  if (scale !== 1 || tx !== 0 || ty !== 0) {
+    node.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  } else {
+    node.style.transform = '';
+  }
+  node.dataset.waFillScale = String(scale);
+  node.dataset.waFillTx = String(tx);
+  node.dataset.waFillTy = String(ty);
+  node.dataset.waBarsDetected = effectiveBars ? '1' : '0';
+}
+
+function refreshOverlaySmartFill(overlay) {
+  if (!overlay || !overlay.isConnected) return;
+  const blurPx = Number(overlay.dataset.waBlurPx || 0);
+  const manualZoomPct = Number(overlay.dataset.waZoomPct || 100);
+  overlay.querySelectorAll('.wa-wp-media, .wa-wp-poster').forEach((node) => {
+    const key = node._waMediaKey || overlay.dataset.waMediaKey || null;
+    const bars = key ? (detectedBarsCache.get(key) || null) : null;
+    applyFillTransformToNode(node, overlay, { blurPx, manualZoomPct, bars });
+  });
+}
+
+function getOverlayFillDiagnostic(overlay) {
+  if (!overlay || !overlay.isConnected) return null;
+  const node = overlay.querySelector('.wa-wp-slide-layer[style*="opacity: 1"]')
+    || overlay.querySelector('.wa-wp-media')
+    || overlay.querySelector('.wa-wp-poster');
+  if (!node) return null;
+  return {
+    mediaKey: node._waMediaKey || overlay.dataset.waMediaKey || null,
+    scale: Number(node.dataset.waFillScale || 1),
+    tx: Number(node.dataset.waFillTx || 0),
+    ty: Number(node.dataset.waFillTy || 0),
+    barsDetected: node.dataset.waBarsDetected === '1',
+    bars: (node._waMediaKey || overlay.dataset.waMediaKey)
+      ? (detectedBarsCache.get(node._waMediaKey || overlay.dataset.waMediaKey) || null)
+      : null,
+  };
+}
+
+function updateOverlayFilterAndTint(overlay, blurPx, tintColor, tintOpacity, manualZoomPct = 100) {
+  overlay.dataset.waBlurPx = String(blurPx || 0);
+  overlay.dataset.waZoomPct = String(clamp(manualZoomPct ?? 100, 100, 200));
+  refreshOverlaySmartFill(overlay);
 
   let tintEl = overlay.querySelector('.wa-wp-tint');
   const alpha = clamp(tintOpacity ?? 0, 0, 100) / 100;
@@ -2128,6 +2244,15 @@ async function applyPerChatBackground(chatName) {
   }
 
   const blurPx = blur && !globalSettings.performanceMode ? clamp(globalSettings.blurIntensity || 8, 1, 30) : 0;
+  const hasChatWpOverride = Boolean(
+    (cs.wallpaperType === 'slideshow' && Array.isArray(cs.wallpaperSlides) && cs.wallpaperSlides.length > 0) ||
+    ((cs.wallpaperType === 'image' || cs.wallpaperType === 'video') && (cs.wallpaperMediaId || cs.wallpaperData))
+  );
+  const manualZoomPct = clamp(
+    (hasChatWpOverride && cs.wallpaperZoom != null ? cs.wallpaperZoom : globalSettings.chatBgZoom) ?? 100,
+    100,
+    200
+  );
   const mediaKey = mediaRef?.type === 'slideshow'
     ? getSlideshowSig(mediaRef.slides, mediaRef.slideshowConfig)
     : getMediaKey(mediaRef);
@@ -2141,7 +2266,8 @@ async function applyPerChatBackground(chatName) {
   const slideCfgSig = mediaRef?.type === 'slideshow'
     ? `|${mediaRef.slideshowConfig.intervalSec}|${mediaRef.slideshowConfig.transitionMs}|${mediaRef.slideshowConfig.order}`
     : '';
-  const sig = `${mediaKey || 'none'}|${mediaRef?.type || 'tint'}|${blurPx}|${tintColor}|${tintOpacity}${slideCfgSig}`;
+  const autoCropFlag = globalSettings.autoCropWallpaperBars !== false ? 1 : 0;
+  const sig = `${mediaKey || 'none'}|${mediaRef?.type || 'tint'}|${blurPx}|${manualZoomPct}|${autoCropFlag}|${tintColor}|${tintOpacity}${slideCfgSig}`;
 
   // Reuse mounted overlay if same media (or same slideshow slide list) is already active in #main
   if (
@@ -2153,11 +2279,9 @@ async function applyPerChatBackground(chatName) {
   ) {
     if (activeChatWpState.sig !== sig) {
       if (mediaRef?.type === 'slideshow' && chatSlideshowCtrl) {
-        chatSlideshowCtrl.updateConfig(mediaRef.slideshowConfig, blurPx);
-        updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity);
-      } else {
-        updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity);
+        chatSlideshowCtrl.updateConfig(mediaRef.slideshowConfig, blurPx, manualZoomPct);
       }
+      updateOverlayFilterAndTint(bgOverlay, blurPx, tintColor, tintOpacity, manualZoomPct);
       activeChatWpState.sig = sig;
     }
     syncVideoPlaybackState();
@@ -2191,6 +2315,7 @@ async function applyPerChatBackground(chatName) {
 
   const overlay = document.createElement('div');
   overlay.id = 'wa-theme-bg-overlay';
+  overlay.dataset.waMediaKey = mediaKey || '';
   overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:hidden;pointer-events:none;';
 
   if (mediaRef?.type === 'slideshow') {
@@ -2201,11 +2326,13 @@ async function applyPerChatBackground(chatName) {
       slides: mediaRef.slides,
       config: mediaRef.slideshowConfig,
       blurPx,
+      manualZoomPct,
     });
   } else if (mediaRef?.type === 'image') {
     const imgDiv = document.createElement('div');
     imgDiv.className = 'wa-wp-media';
-    imgDiv.style.cssText = `position:absolute;inset:0;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+    imgDiv._waMediaKey = mediaKey;
+    imgDiv.style.cssText = `position:absolute;inset:0;width:100%;height:100%;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
     overlay.appendChild(imgDiv);
   } else if (mediaRef?.type === 'video') {
     // Instant 0ms poster layer while cold video decodes
@@ -2213,12 +2340,14 @@ async function applyPerChatBackground(chatName) {
     if (posterSrc) {
       const poster = document.createElement('div');
       poster.className = 'wa-wp-poster';
-      poster.style.cssText = `position:absolute;inset:0;background-image:url("${posterSrc}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+      poster._waMediaKey = mediaKey;
+      poster.style.cssText = `position:absolute;inset:0;width:100%;height:100%;background-image:url("${posterSrc}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
       overlay.appendChild(poster);
     }
 
     const { video: v, fromPool } = takeOrCreateVideo(mediaKey, resolved.url, mediaRef, 'chat');
-    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity 0.16s ease;';
+    v._waMediaKey = mediaKey;
+    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;transition:opacity 0.16s ease;';
 
     if (fromPool || v.readyState >= 2) {
       v.style.opacity = '1';
@@ -2230,8 +2359,6 @@ async function applyPerChatBackground(chatName) {
     overlay.appendChild(v);
   }
 
-  updateOverlayFilterAndTint(overlay, blurPx, tintColor, tintOpacity);
-
   suppressWABackground(true);
   mainEl.dataset.waThemeMain = '1';
   setImportantStyleIfChanged(mainEl, 'isolation', 'isolate');
@@ -2240,6 +2367,18 @@ async function applyPerChatBackground(chatName) {
   mainEl.insertBefore(overlay, mainEl.firstChild);
 
   bgOverlay = overlay;
+  updateOverlayFilterAndTint(overlay, blurPx, tintColor, tintOpacity, manualZoomPct);
+  if (mediaRef?.type === 'image' && resolved?.url) {
+    probeAndApplyBarsFromUrl(mediaKey, resolved.url, overlay);
+  } else if (mediaRef?.type === 'video' && (resolved?.posterDataUrl || mediaRef.posterDataUrl)) {
+    probeAndApplyBarsFromUrl(mediaKey, resolved.posterDataUrl || mediaRef.posterDataUrl, overlay);
+  }
+  if (chatBgResizeObserver) chatBgResizeObserver.disconnect();
+  chatBgResizeObserver = new ResizeObserver(() => {
+    if (bgOverlay?.isConnected) refreshOverlaySmartFill(bgOverlay);
+  });
+  chatBgResizeObserver.observe(mainEl);
+
   activeChatWpState = { sig, mediaKey, type: mediaRef?.type || 'tint', mainEl };
   if (chatSlideshowCtrl) chatSlideshowCtrl.start();
   syncVideoPlaybackState();
@@ -2311,12 +2450,14 @@ async function applySidebarBackground() {
   const blurPx = globalSettings.blurSidebar && !globalSettings.performanceMode
     ? clamp(globalSettings.sidebarBlurIntensity ?? 8, 1, 30)
     : 0;
+  const sidebarZoomPct = clamp(globalSettings.sidebarBgZoom ?? 100, 100, 200);
   const tintColor = globalSettings.sidebarTintColor || '#111b21';
   const tintOpacity = globalSettings.sidebarTintOpacity ?? 0;
   const slideCfg = isSlideshow ? normalizeSlideshowConfig(wp) : null;
   const mediaKey = isSlideshow ? getSlideshowSig(wp.slides, slideCfg) : getMediaKey(wp);
   const slideCfgSig = isSlideshow ? `|${slideCfg.intervalSec}|${slideCfg.transitionMs}|${slideCfg.order}` : '';
-  const sig = `${mediaKey}|${wp.type}|${blurPx}|${tintColor}|${tintOpacity}|${mode}${slideCfgSig}`;
+  const autoCropFlag = globalSettings.autoCropWallpaperBars !== false ? 1 : 0;
+  const sig = `${mediaKey}|${wp.type}|${blurPx}|${sidebarZoomPct}|${autoCropFlag}|${tintColor}|${tintOpacity}|${mode}${slideCfgSig}`;
 
   if (
     sidebarOverlay &&
@@ -2329,9 +2470,9 @@ async function applySidebarBackground() {
     syncSidebarMediaGeometry();
     if (activeSidebarWpState.sig !== sig) {
       if (isSlideshow && sidebarSlideshowCtrl) {
-        sidebarSlideshowCtrl.updateConfig(slideCfg, blurPx);
+        sidebarSlideshowCtrl.updateConfig(slideCfg, blurPx, sidebarZoomPct);
       }
-      updateOverlayFilterAndTint(sidebarOverlay, blurPx, tintColor, tintOpacity);
+      updateOverlayFilterAndTint(sidebarOverlay, blurPx, tintColor, tintOpacity, sidebarZoomPct);
       activeSidebarWpState.sig = sig;
     }
     syncVideoPlaybackState();
@@ -2368,7 +2509,8 @@ async function applySidebarBackground() {
 
   const media = document.createElement('div');
   media.id = 'wa-theme-sidebar-media';
-  media.style.cssText = 'position:absolute;top:0;bottom:0;left:0;z-index:-1;pointer-events:none;overflow:hidden;';
+  media.dataset.waMediaKey = mediaKey || '';
+  media.style.cssText = 'position:absolute;top:0;bottom:0;left:0;height:100%;z-index:-1;pointer-events:none;overflow:hidden;';
 
   if (isSlideshow) {
     sidebarSlideshowCtrl = createSlideshowController({
@@ -2378,24 +2520,28 @@ async function applySidebarBackground() {
       slides: wp.slides,
       config: slideCfg,
       blurPx,
+      manualZoomPct: sidebarZoomPct,
     });
   } else if (wp.type === 'image') {
     const imgDiv = document.createElement('div');
     imgDiv.className = 'wa-wp-media';
-    imgDiv.style.cssText = `position:absolute;inset:0;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+    imgDiv._waMediaKey = mediaKey;
+    imgDiv.style.cssText = `position:absolute;inset:0;width:100%;height:100%;background-image:url("${resolved.url}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
     media.appendChild(imgDiv);
   } else if (wp.type === 'video') {
     const posterSrc = resolved.posterDataUrl || wp.thumb;
     if (posterSrc) {
       const poster = document.createElement('div');
       poster.className = 'wa-wp-poster';
-      poster.style.cssText = `position:absolute;inset:0;background-image:url("${posterSrc}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
+      poster._waMediaKey = mediaKey;
+      poster.style.cssText = `position:absolute;inset:0;width:100%;height:100%;background-image:url("${posterSrc}");background-size:cover;background-position:center;background-repeat:no-repeat;`;
       media.appendChild(poster);
     }
     const v = document.createElement('video');
     configureWallpaperVideoElement(v);
+    v._waMediaKey = mediaKey;
     v.src = resolved.url;
-    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;';
+    v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;';
     attachVideoHandlers(v, wp, 'sidebar');
     media.appendChild(v);
   } else {
@@ -2403,10 +2549,15 @@ async function applySidebarBackground() {
     return;
   }
 
-  updateOverlayFilterAndTint(media, blurPx, tintColor, tintOpacity);
   container.insertBefore(media, container.firstChild);
   sidebarOverlay = media;
   syncSidebarMediaGeometry();
+  updateOverlayFilterAndTint(media, blurPx, tintColor, tintOpacity, sidebarZoomPct);
+  if (wp.type === 'image' && resolved?.url) {
+    probeAndApplyBarsFromUrl(mediaKey, resolved.url, media);
+  } else if (wp.type === 'video' && (resolved?.posterDataUrl || wp.thumb)) {
+    probeAndApplyBarsFromUrl(mediaKey, resolved.posterDataUrl || wp.thumb, media);
+  }
 
   if (sidebarResizeObserver) sidebarResizeObserver.disconnect();
   sidebarResizeObserver = new ResizeObserver(syncSidebarMediaGeometry);
@@ -2853,6 +3004,7 @@ async function openChatSettingsModal(chatName) {
   const inBlurVal = existing.blurInBubble ?? globalSettings.blurInBubble ?? false;
   const tintColorVal = existing.wallpaperTintColor || globalSettings.chatBgTintColor || '#0b141a';
   const tintOpacityVal = existing.wallpaperTintOpacity ?? 0;
+  const wpZoomVal = clamp(existing.wallpaperZoom ?? globalSettings.chatBgZoom ?? 100, 100, 200);
   const fxDensityVal = existing.weatherDensity ?? globalSettings.weatherDensity ?? 45;
   const fxPileVal = existing.weatherSnowPile ?? globalSettings.weatherSnowPile ?? 65;
   const fxDripVal = existing.weatherDripRate ?? globalSettings.weatherDripRate ?? 25;
@@ -2962,6 +3114,11 @@ async function openChatSettingsModal(chatName) {
             <input type="range" id="wa-opt-tint-opacity" min="0" max="85" value="${tintOpacityVal}" class="wa-tm-range">
             <span class="wa-tm-rlabel" id="wa-opt-tint-opacity-val">${tintOpacityVal}%</span>
           </div>
+        </div>
+        <div class="wa-tm-row" style="margin-top:6px;">
+          <label>Zoom / fill crop</label>
+          <input type="range" id="wa-opt-wp-zoom" min="100" max="200" step="2" value="${wpZoomVal}" class="wa-tm-range">
+          <span class="wa-tm-rlabel" id="wa-opt-wp-zoom-val">${wpZoomVal}%</span>
         </div>
       </div>
 
@@ -3285,6 +3442,7 @@ async function openChatSettingsModal(chatName) {
   bindRange('wa-slide-interval', 'wa-slide-interval-val', (v) => `${v}s`);
   bindRange('wa-slide-fade', 'wa-slide-fade-val', (v) => `${(Number(v) / 1000).toFixed(1)}s`);
   bindRange('wa-opt-tint-opacity', 'wa-opt-tint-opacity-val', (v) => `${v}%`);
+  bindRange('wa-opt-wp-zoom', 'wa-opt-wp-zoom-val', (v) => `${v}%`);
   bindRange('wa-opt-out-opacity', 'wa-opt-out-opacity-val', (v) => `${v}%`);
   bindRange('wa-opt-in-opacity', 'wa-opt-in-opacity-val', (v) => `${v}%`);
   bindRange('wa-fx-density', 'wa-fx-density-val', (v) => `${v}%`);
@@ -3371,6 +3529,7 @@ async function openChatSettingsModal(chatName) {
 
       next.wallpaperTintColor = document.getElementById('wa-opt-tint-color').value;
       next.wallpaperTintOpacity = parseInt(document.getElementById('wa-opt-tint-opacity').value, 10) || 0;
+      next.wallpaperZoom = clamp(parseInt(document.getElementById('wa-opt-wp-zoom').value, 10) || 100, 100, 200);
 
       next.weatherEffect = modalWeatherMode;
       if (modalWeatherMode === 'snow' || modalWeatherMode === 'rain') {
@@ -4400,8 +4559,8 @@ function syncAtmosphere() {
 const DIFF_KEYS = {
   weather: ['weatherEffect', 'weatherDensity', 'weatherBubbleFX', 'weatherDripRate', 'weatherSnowPile', 'sidebarWeatherEffect', 'sidebarWeatherDensity', 'sidebarWeatherCards', 'performanceMode', 'pauseVideoWhenUnfocused', 'zenUiMode'],
   bubbles: ['outBubbleColor', 'outBubbleOpacity', 'blurOutBubble', 'inBubbleColor', 'inBubbleOpacity', 'blurInBubble', 'blurIntensity', 'autoTextContrast', 'chatBgTintColor', 'chatBgTintOpacity', 'performanceMode'],
-  chatWp: ['globalWallpaper', 'chatBgTintColor', 'chatBgTintOpacity', 'blurIntensity', 'performanceMode'],
-  sidebarWp: ['sidebarWallpaper', 'sidebarTintColor', 'sidebarTintOpacity', 'blurSidebar', 'sidebarBlurIntensity', 'performanceMode'],
+  chatWp: ['globalWallpaper', 'chatBgTintColor', 'chatBgTintOpacity', 'chatBgZoom', 'autoCropWallpaperBars', 'blurIntensity', 'performanceMode'],
+  sidebarWp: ['sidebarWallpaper', 'sidebarTintColor', 'sidebarTintOpacity', 'sidebarBgZoom', 'autoCropWallpaperBars', 'blurSidebar', 'sidebarBlurIntensity', 'performanceMode'],
   cssOnly: ['headerColor', 'convHeaderOpacity', 'convHeaderBlur', 'composeFooterColor', 'composeFooterOpacity', 'composeFooterBlur', 'composeBoxColor', 'composeBoxOpacity', 'composeBoxBlur', 'navStripColor', 'navStripOpacity', 'navStripBlur', 'chatlistHeaderColor', 'chatlistHeaderOpacity', 'chatlistHeaderBlur', 'chatCardBgColor', 'chatCardOpacity', 'chatCardBlur', 'chatCardBlurIntensity', 'sidebarColor', 'floatingCards', 'glassRim', 'hideTranslucentTails', 'zenUiMode', 'hideGetAppBanner', 'fontFamily', 'fontSize', 'chatAnimations'],
   typing: ['chatAnimations', 'performanceMode'],
 };
@@ -4524,6 +4683,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (!refs.has(k)) {
           disposePooledVideo(k);
           urlManager.invalidateKey(k);
+          detectedBarsCache.delete(k);
         }
       }
       await applySettingsDiff(null, nextGlobal);
