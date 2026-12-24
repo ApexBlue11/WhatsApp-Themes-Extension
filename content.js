@@ -832,17 +832,21 @@ function onUserActivityCheckVideo() {
   syncVideoPlaybackState();
 }
 
+function syncSlideshowPlaybackState() {
+  chatSlideshowCtrl?.syncVisibility();
+  sidebarSlideshowCtrl?.syncVisibility();
+}
+
 document.addEventListener('visibilitychange', () => {
   syncVideoPlaybackState();
   syncAtmosphere();
-  chatSlideshowCtrl?.syncVisibility();
-  sidebarSlideshowCtrl?.syncVisibility();
+  syncSlideshowPlaybackState();
   if (!document.hidden && (pendingBubbles.size > 0 || pendingAllBubbles)) {
     flushRenderQueue();
   }
 });
-window.addEventListener('focus', () => { syncVideoPlaybackState(); syncAtmosphere(); });
-window.addEventListener('blur', () => { syncVideoPlaybackState(); syncAtmosphere(); });
+window.addEventListener('focus', () => { syncVideoPlaybackState(); syncAtmosphere(); syncSlideshowPlaybackState(); });
+window.addEventListener('blur', () => { syncVideoPlaybackState(); syncAtmosphere(); syncSlideshowPlaybackState(); });
 document.addEventListener('pointerdown', onUserActivityCheckVideo, { capture: true, passive: true });
 document.addEventListener('keydown', onUserActivityCheckVideo, { capture: true, passive: true });
 
@@ -1856,8 +1860,12 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
   let currentZoomPct = clamp(manualZoomPct ?? 100, 100, 200);
   let disposed = false;
   let timerId = null;
+  let scheduledAt = 0;
+  let remainingMs = cfg.intervalSec * 1000;
   let transitioning = false;
   let transitionCount = 0;
+
+  const canAdvanceNow = () => !disposed && validSlides.length > 1 && shouldVideosPlay();
 
   let currentIndex = slideshowIndexMemory.get(memoryKey) ?? 0;
   if (currentIndex >= validSlides.length || currentIndex < 0) currentIndex = 0;
@@ -1897,20 +1905,35 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
   };
 
   const preloadNeighbor = () => {
-    if (disposed || validSlides.length <= 1) return;
+    if (!canAdvanceNow()) return;
     const nextIdx = pickNextIndex();
     const ref = validSlides[nextIdx];
     if (ref) urlManager.resolveMedia(`${slotPrefix}_preload`, { mediaId: ref.mediaId, data: ref.data, type: 'image' }).catch(() => {});
   };
 
-  const scheduleNext = () => {
+  const pauseTimer = () => {
+    if (timerId !== null) {
+      const elapsed = Date.now() - scheduledAt;
+      remainingMs = Math.max(1000, remainingMs - Math.max(0, elapsed));
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const scheduleNext = (delayOverrideMs = null) => {
     clearTimeout(timerId);
     timerId = null;
-    if (disposed || validSlides.length <= 1 || document.hidden || !globalSettings.enabled) return;
+    if (!canAdvanceNow()) return;
+    const delay = delayOverrideMs != null
+      ? Math.max(1000, Math.min(cfg.intervalSec * 1000, delayOverrideMs))
+      : cfg.intervalSec * 1000;
+    remainingMs = delay;
+    scheduledAt = Date.now();
     timerId = setTimeout(() => {
       timerId = null;
+      remainingMs = cfg.intervalSec * 1000;
       advanceNow();
-    }, cfg.intervalSec * 1000);
+    }, delay);
   };
 
   async function showSlide(index, { instant = false } = {}) {
@@ -1975,8 +1998,12 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
     return true;
   }
 
-  async function advanceNow(explicitIndex = null) {
+  async function advanceNow(explicitIndex = null, { force = false } = {}) {
     if (disposed || transitioning || validSlides.length <= 1) return false;
+    if (!force && !canAdvanceNow()) {
+      pauseTimer();
+      return false;
+    }
     transitioning = true;
     try {
       const nextIdx = explicitIndex != null ? explicitIndex : pickNextIndex();
@@ -2003,11 +2030,11 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
   }
 
   function syncVisibility() {
-    if (document.hidden || !globalSettings.enabled) {
-      clearTimeout(timerId);
-      timerId = null;
-    } else if (timerId === null && validSlides.length > 1) {
-      scheduleNext();
+    if (!canAdvanceNow()) {
+      pauseTimer();
+    } else if (timerId === null) {
+      preloadNeighbor();
+      scheduleNext(remainingMs);
     }
   }
 
@@ -2034,6 +2061,9 @@ function createSlideshowController({ slotPrefix, memoryKey, overlay, slides, con
       frontOpacity: front.style.opacity,
       backOpacity: back.style.opacity,
       transitionCss: front.style.transition,
+      paused: !canAdvanceNow(),
+      running: timerId !== null,
+      remainingMs: Math.round(remainingMs),
     };
   }
 
@@ -4598,6 +4628,7 @@ async function applySettingsDiff(prev, next) {
     }
 
     const doWeather = keysDiffer(baseline, next, DIFF_KEYS.weather);
+    const doPower = keysDiffer(baseline, next, ['pauseVideoWhenHidden', 'pauseVideoWhenUnfocused']);
     const doBubbles = keysDiffer(baseline, next, DIFF_KEYS.bubbles);
     const doChatWp = keysDiffer(baseline, next, DIFF_KEYS.chatWp);
     const doSidebarWp = keysDiffer(baseline, next, DIFF_KEYS.sidebarWp);
@@ -4621,6 +4652,7 @@ async function applySettingsDiff(prev, next) {
       scopes.push('typing');
     }
     if (doWeather) { syncAtmosphere(); scopes.push('weather'); }
+    if (doPower) { syncVideoPlaybackState(); syncSlideshowPlaybackState(); if (!scopes.includes('weather')) scopes.push('power'); }
 
     if (scopes.length) lastDiffScope = scopes.join('+');
   };
@@ -4709,7 +4741,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!target) {
       sendResponse({ ok: false, error: 'no active slideshow' });
     } else {
-      target.advanceNow(message.index ?? null).then((ok) => sendResponse({ ok, state: target.getState() }));
+      target.advanceNow(message.index ?? null, { force: true }).then((ok) => sendResponse({ ok, state: target.getState() }));
       return true;
     }
   } else if (message?.type === 'RUN_DIAGNOSTIC') {

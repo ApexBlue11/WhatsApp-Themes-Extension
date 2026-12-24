@@ -25,7 +25,7 @@ irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension
 - **Image Slideshows (Global, Per-Chat & Sidebar):**
   - Import up to **30 images** via **multi-select** or **folder picker** (`webkitdirectory`) for global Chat BG, Sidebar BG, or any individual chat — alongside single Image and Video wallpaper modes.
   - **Smooth dual-layer crossfade** (`opacity` transition with `img.decode()` preloading before fading so slides never flash blank), editable **interval** (`3–300s`), **fade duration** (`0.3–3.0s`), and **sequential / shuffle** order.
-  - Compresses large images to WebP (`maxDim: 1920`, `quality: 0.84`, `96px` thumbs), stores slides under split `wa_media_*` keys, decodes only **2 active layers** at once, remembers the last slide per chat/sidebar, and pauses while the tab is hidden.
+  - Compresses large images to WebP (`maxDim: 1920`, `quality: 0.84`, `96px` thumbs), stores slides under split `wa_media_*` keys, decodes only **2 active layers** at once, remembers the last slide per chat/sidebar, and automatically pauses/resumes timers & preloading (preserving remaining slide time) when hidden or unfocused — following the same **System** power toggles as video wallpapers and Weather FX.
 - **Zero-Lag Scroll-Locked Snow & Rain FX:**
   - Snow caps, rain rim sheens, and hanging droplets are mounted as GPU-composited DOM/SVG layers inside each scrolling message bubble, typing capsule, and sidebar chat card — **0px scroll lag and 0px teleporting** while scrolling.
   - Sky particles, free-falling teardrops, ripples, and splashes run on lightweight `<canvas>` layers (`~0.6ms/frame` chat, `~0.15ms/frame` sidebar).

@@ -1260,12 +1260,22 @@ async function run() {
     await evalInSession(cdp, waSession, `document.getElementById('wa-save-chat').click()`);
     await waitFor(async () => evalInSession(cdp, waSession, `Boolean(document.querySelector('#wa-theme-bg-overlay video'))`), 5000, 'Alice video wallpaper active');
 
-    // Verify visibilitychange pauses video when WA tab is hidden and resumes when brought back to front!
+    // Verify visibilitychange pauses video & slideshows when WA tab is hidden and resumes when visible!
     await cdp.send('Page.bringToFront', {}, popupSession);
-    await waitFor(async () => evalInSession(cdp, waSession, `document.hidden && document.querySelector('#wa-theme-bg-overlay video')?.paused === true`), 3000, 'video paused when tab hidden');
+    await waitFor(async () => {
+      const pausedState = await evalInSession(cdp, waSession, `document.hidden && document.querySelector('#wa-theme-bg-overlay video')?.paused === true`);
+      if (!pausedState) return false;
+      const d = await queryDiag();
+      return d?.sidebarSlideshow?.paused === true && d?.sidebarSlideshow?.running === false;
+    }, 3000, 'video + slideshow paused when tab hidden');
     await cdp.send('Page.bringToFront', {}, waSession);
-    await waitFor(async () => evalInSession(cdp, waSession, `!document.hidden && document.querySelector('#wa-theme-bg-overlay video')?.paused === false`), 3000, 'video resumed when tab visible');
-    console.log('PASS: Video wallpaper automatically paused when hidden and resumed when visible!');
+    await waitFor(async () => {
+      const resumedState = await evalInSession(cdp, waSession, `!document.hidden && document.querySelector('#wa-theme-bg-overlay video')?.paused === false`);
+      if (!resumedState) return false;
+      const d = await queryDiag();
+      return d?.sidebarSlideshow?.paused === false && d?.sidebarSlideshow?.running === true;
+    }, 3000, 'video + slideshow resumed when tab visible');
+    console.log('PASS: Video wallpaper + sidebar slideshow automatically paused when hidden and resumed when visible!');
 
     // Verify self-healing recovery if Chrome/WhatsApp unexpectedly pauses an active wallpaper video!
     await evalInSession(cdp, waSession, `document.querySelector('#wa-theme-bg-overlay video').pause()`);
