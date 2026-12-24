@@ -33,6 +33,16 @@
     <button class="tab" data-tab="tools" role="tab" aria-selected="false">System</button>
   </nav>
 
+  <button type="button" id="resourceStrip" class="resource-strip" title="Live extension resource usage (click for breakdown)">
+    <span class="res-chip">💾 <strong id="resStripDisk">—</strong></span>
+    <span class="res-dot">·</span>
+    <span class="res-chip">🧠 <strong id="resStripRam">—</strong></span>
+    <span class="res-dot">·</span>
+    <span class="res-chip">⚡ <strong id="resStripCpu">—</strong></span>
+    <span class="res-dot">·</span>
+    <span class="res-chip">🎮 <strong id="resStripGpu">—</strong></span>
+  </button>
+
   <main class="popup-main">
     <!-- ================================================================
          TAB 1: STYLE (Presets, Bubbles Grid, Typography)
@@ -564,6 +574,39 @@
          TAB 5: SYSTEM, POWER & BACKUP
     ================================================================= -->
     <div id="tab-tools" class="tab-content">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">📊 Live Resource Monitor</span>
+          <button id="refreshResBtn" class="pill-action" type="button">Refresh</button>
+        </div>
+        <div class="res-grid">
+          <div class="res-tile">
+            <span class="res-label">Disk (persistent)</span>
+            <strong id="resDiskVal" class="res-val">—</strong>
+            <span id="resDiskSub" class="res-sub">chrome.storage.local</span>
+          </div>
+          <div class="res-tile">
+            <span class="res-label">Est. Media RAM</span>
+            <strong id="resRamVal" class="res-val">—</strong>
+            <span id="resRamSub" class="res-sub">Blobs + canvas + slides</span>
+          </div>
+          <div class="res-tile">
+            <span class="res-label">FX / DOM Cost</span>
+            <strong id="resCpuVal" class="res-val">—</strong>
+            <span id="resCpuSub" class="res-sub">of 16.7ms 60Hz budget</span>
+          </div>
+          <div class="res-tile">
+            <span class="res-label">GPU Layer Load</span>
+            <strong id="resGpuVal" class="res-val">—</strong>
+            <span id="resGpuSub" class="res-sub">blurs / video / FX</span>
+          </div>
+        </div>
+        <div class="hint-text" style="margin:6px 0 0;">
+          Chrome hides exact per-extension OS CPU% &amp; GPU% from extensions. Press <strong>Shift+Esc</strong> in Chrome for exact OS numbers.
+          Unused media is deleted on save/reset, and stale orphans (&gt;10 min) auto-clean on Chrome startup.
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <span class="card-title">⚡ Video &amp; Power</span>

@@ -1793,8 +1793,35 @@ window.waThemesDiagnostic = function waThemesDiagnostic() {
     .filter((el) => !el.parentElement?.closest(SEL.chatListItem)).length;
   const bubblesCount = document.querySelectorAll(SEL.bubbleSelectors.join(',')).length;
 
+  const chatDiag = chatWeatherEngine ? chatWeatherEngine.getDiagnostic() : { effect: 'off', canvasPresent: false, running: false, avgFrameMs: 0, bufferBytes: 0 };
+  const sbDiag = sidebarWeatherEngine ? sidebarWeatherEngine.getDiagnostic() : { effect: 'off', canvasPresent: false, running: false, avgFrameMs: 0, bufferBytes: 0 };
+  const activeVideos = (bgOverlay?.querySelector('video') ? 1 : 0) + (sidebarOverlay?.querySelector('video') ? 1 : 0);
+  const blobCacheBytes = urlManager.activeBytes();
+  const canvasBufferBytes = (chatDiag.bufferBytes || 0) + (sbDiag.bufferBytes || 0);
+  // Estimate decoded raster layer memory (viewport-sized RGBA bitmaps for active slide layers)
+  const slideLayersCount = document.querySelectorAll('.wa-wp-slide-layer').length;
+  const estDecodedSlideBytes = slideLayersCount > 0 ? slideLayersCount * Math.round(window.innerWidth * 0.55 * window.innerHeight * 4) : 0;
+  const estMediaRamBytes = blobCacheBytes + canvasBufferBytes + estDecodedSlideBytes;
+  const tabJsHeapBytes = performance?.memory?.usedJSHeapSize ?? null;
+  const fxFrameMs = Number(((chatDiag.avgFrameMs || 0) + (sbDiag.avgFrameMs || 0)).toFixed(2));
+  const fxCpuPctOfFrameBudget = Number(Math.min(100, ((fxFrameMs / 16.67) * 100)).toFixed(1));
+  const blurEnabledCount = globalSettings.performanceMode || !globalSettings.enabled ? 0 : (
+    (globalSettings.blurOutBubble ? 1 : 0) +
+    (globalSettings.blurInBubble ? 1 : 0) +
+    (globalSettings.blurSidebar ? 1 : 0) +
+    (globalSettings.chatCardBlur ? 1 : 0) +
+    ((globalSettings.convHeaderBlur || 0) > 0 ? 1 : 0) +
+    ((globalSettings.composeFooterBlur || 0) > 0 ? 1 : 0) +
+    ((globalSettings.composeBoxBlur || 0) > 0 ? 1 : 0) +
+    ((globalSettings.navStripBlur || 0) > 0 ? 1 : 0) +
+    ((globalSettings.chatlistHeaderBlur || 0) > 0 ? 1 : 0)
+  );
+  const gpuScore = (globalSettings.performanceMode || !globalSettings.enabled) ? 0
+    : blurEnabledCount * 1.5 + activeVideos * 3 + (chatDiag.running ? 2 : 0) + (sbDiag.running ? 1.5 : 0) + (slideLayersCount > 0 ? 1 : 0);
+  const gpuLoadTier = gpuScore <= 2 ? 'Low' : gpuScore <= 7 ? 'Medium' : 'High';
+
     return {
-      version: '3.2.0',
+      version: '3.3.0',
       enabled: !!globalSettings.enabled,
       performanceMode: !!globalSettings.performanceMode,
       currentChatName,
@@ -1825,13 +1852,29 @@ window.waThemesDiagnostic = function waThemesDiagnostic() {
         chat: getOverlayFillDiagnostic(bgOverlay),
         sidebar: getOverlayFillDiagnostic(sidebarOverlay),
       },
+      resources: {
+        blobCacheBytes,
+        canvasBufferBytes,
+        estDecodedSlideBytes,
+        estMediaRamBytes,
+        tabJsHeapBytes,
+        fxFrameMs,
+        fxCpuPctOfFrameBudget,
+        lastBatchMs,
+        gpuLoadTier,
+        blurEnabledCount,
+        activeVideos,
+        pooledVideos: videoPool.size,
+        activeFxCanvases: (chatDiag.running ? 1 : 0) + (sbDiag.running ? 1 : 0),
+        slideLayersCount,
+      },
       lastBatchMs,
       perf: {
         observerChecksSkipped,
         lastDiffScope,
       },
-      weather: chatWeatherEngine ? chatWeatherEngine.getDiagnostic() : { effect: 'off', canvasPresent: false, running: false },
-      sidebarWeather: sidebarWeatherEngine ? sidebarWeatherEngine.getDiagnostic() : { effect: 'off', canvasPresent: false, running: false },
+      weather: chatDiag,
+      sidebarWeather: sbDiag,
     };
 };
 
@@ -4581,6 +4624,7 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
       ripples: ripples.length,
       trackedSurfaces: surfaces.length,
       domCaps: activeCapEls.size,
+      bufferBytes: canvas && canvas.isConnected ? canvas.width * canvas.height * 4 : 0,
       avgFrameMs: Number(avgFrameMs.toFixed(2)),
     };
   }

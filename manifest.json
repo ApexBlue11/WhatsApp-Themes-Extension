@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WhatsApp Themes",
   "description": "High-performance glassmorphism themes, Antigravity Zen UI, image slideshows with smooth crossfade, per-chat & sidebar Weather FX (scroll-locked snow/rain), video wallpapers, and fluid animations for WhatsApp Web.",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "permissions": [
     "storage",
     "unlimitedStorage",

@@ -988,12 +988,21 @@ async function getAllStorageKeys() {
   return Object.keys(all);
 }
 
-async function cleanupOrphanMedia(globalSettingsObj, chatSettingsMap) {
+async function cleanupOrphanMedia(globalSettingsObj, chatSettingsMap, { minAgeMs = 0 } = {}) {
   const referenced = collectReferencedMediaIds(globalSettingsObj, chatSettingsMap);
   const allKeys = await getAllStorageKeys();
-  const orphanKeys = allKeys.filter(
+  const candidates = allKeys.filter(
     (k) => k.startsWith(WA_MEDIA_PREFIX) && !referenced.has(k)
   );
+  let orphanKeys = candidates;
+  if (minAgeMs > 0 && candidates.length) {
+    const cutoff = Date.now() - minAgeMs;
+    const entries = await chrome.storage.local.get(candidates);
+    orphanKeys = candidates.filter((k) => {
+      const savedAt = Number(entries?.[k]?.savedAt || 0);
+      return savedAt <= 0 || savedAt < cutoff;
+    });
+  }
   if (orphanKeys.length) {
     await deleteMediaKeys(orphanKeys);
     waLog("Cleaned orphan media keys:", orphanKeys.length);
@@ -1001,15 +1010,32 @@ async function cleanupOrphanMedia(globalSettingsObj, chatSettingsMap) {
   return orphanKeys.length;
 }
 
-async function getStorageBreakdown() {
-  const [bytesInUse, allKeys] = await Promise.all([
+async function getStorageBreakdown(globalSettingsObj = null, chatSettingsMap = null) {
+  const getBytes = (keys) =>
     typeof chrome.storage.local.getBytesInUse === "function"
-      ? chrome.storage.local.getBytesInUse(null)
-      : Promise.resolve(null),
+      ? chrome.storage.local.getBytesInUse(keys)
+      : Promise.resolve(null);
+
+  const [bytesInUse, allKeys] = await Promise.all([
+    getBytes(null),
     getAllStorageKeys(),
   ]);
-  const mediaCount = allKeys.filter((k) => k.startsWith(WA_MEDIA_PREFIX)).length;
-  return { bytesInUse, mediaCount };
+  const mediaKeys = allKeys.filter((k) => k.startsWith(WA_MEDIA_PREFIX));
+  const mediaCount = mediaKeys.length;
+  const mediaBytes = mediaKeys.length ? await getBytes(mediaKeys) : 0;
+  const settingsBytes =
+    bytesInUse != null && mediaBytes != null ? Math.max(0, bytesInUse - mediaBytes) : null;
+
+  let orphanCount = 0;
+  let orphanBytes = 0;
+  if (globalSettingsObj || chatSettingsMap) {
+    const referenced = collectReferencedMediaIds(globalSettingsObj, chatSettingsMap);
+    const orphanKeys = mediaKeys.filter((k) => !referenced.has(k));
+    orphanCount = orphanKeys.length;
+    orphanBytes = orphanKeys.length ? (await getBytes(orphanKeys)) ?? 0 : 0;
+  }
+
+  return { bytesInUse, mediaCount, mediaBytes, settingsBytes, orphanCount, orphanBytes };
 }
 
 /**
@@ -1231,7 +1257,7 @@ function createSlotUrlManager(maxCache = 24) {
       // If invalidated or revoked while decoding, avoid committing stale URL into LRU cache!
       if ((versions.get(cacheKey) || 0) !== startVer) return null;
       const objectUrl = URL.createObjectURL(blob);
-      const entry = { url: objectUrl, posterDataUrl };
+      const entry = { url: objectUrl, posterDataUrl, sizeBytes: blob.size || 0 };
       touchLru(cacheKey, entry);
       evictIfNeeded();
       return entry;
@@ -1263,6 +1289,12 @@ function createSlotUrlManager(maxCache = 24) {
     return cache.size;
   }
 
+  function activeBytes() {
+    let total = 0;
+    for (const entry of cache.values()) total += Number(entry?.sizeBytes) || 0;
+    return total;
+  }
+
   return {
     resolveMedia,
     resolveUrl,
@@ -1271,6 +1303,7 @@ function createSlotUrlManager(maxCache = 24) {
     invalidateKey,
     revokeAll,
     activeCount,
+    activeBytes,
   };
 }
 

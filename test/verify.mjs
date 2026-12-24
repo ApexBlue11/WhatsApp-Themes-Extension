@@ -1375,6 +1375,34 @@ async function run() {
     const { data: popupShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, popupSession);
     fs.writeFileSync(path.join(SCREENSHOT_DIR, 'popup-theme-v2.png'), Buffer.from(popupShot, 'base64'));
 
+    // Verify Live Resource Monitor strip + System tab breakdown + 0 overflow
+    await evalInSession(cdp, popupSession, `document.getElementById('resourceStrip').click()`);
+    const resCheck = await waitFor(async () => {
+      return evalInSession(cdp, popupSession, `
+        (() => {
+          const active = document.getElementById('tab-tools')?.classList.contains('active');
+          const disk = document.getElementById('resDiskVal')?.textContent || '';
+          const ram = document.getElementById('resRamVal')?.textContent || '';
+          const cpu = document.getElementById('resCpuVal')?.textContent || '';
+          const gpu = document.getElementById('resGpuVal')?.textContent || '';
+          const stripDisk = document.getElementById('resStripDisk')?.textContent || '';
+          if (!active || !disk || disk === '—' || ram === '—' || cpu === '—' || gpu === '—') return null;
+          return {
+            disk, ram, cpu, gpu, stripDisk,
+            sw: document.querySelector('.popup-main').scrollWidth,
+            cw: document.querySelector('.popup-main').clientWidth,
+            resources: null,
+          };
+        })()
+      `);
+    }, 5000, 'live resource strip + System tab monitor populated');
+    assert.ok(resCheck.sw <= resCheck.cw, `System tab horizontal overflow with resource monitor: ${resCheck.sw} > ${resCheck.cw}`);
+    assert.ok(finalDiag.resources && typeof finalDiag.resources.blobCacheBytes === 'number' && finalDiag.resources.gpuLoadTier, 'Diagnostic must include resources telemetry!');
+    await sleep(120);
+    const { data: sysShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, popupSession);
+    fs.writeFileSync(path.join(SCREENSHOT_DIR, 'popup-system-res.png'), Buffer.from(sysShot, 'base64'));
+    console.log('PASS: Live resource strip + System monitor verified:', JSON.stringify(resCheck));
+
     assert.equal(consoleErrors.length, 0, `Unexpected browser console errors:\n${consoleErrors.join('\n')}`);
     console.log('ALL 2026 WDS + VIDEO POOL + VISUAL POLISH E2E TESTS PASSED!');
   } catch (err) {

@@ -15,6 +15,7 @@ let activeSlideTarget = "global"; // "global" | "sidebar"
 let autoSaveTimer = null;
 let previewThrottleTimer = null;
 let pendingPreviewFlag = false;
+let resourcePollTimer = null;
 
 const COLOR_HEX_MAP = [
   ["outBubbleColor", "outBubbleColorHex"],
@@ -39,10 +40,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   loadCurrentChat();
   renderChatList();
   refreshStorageStats();
+  refreshLiveResources();
+  resourcePollTimer = setInterval(refreshLiveResources, 2500);
   document.body.dataset.waReady = "1";
 });
 
 window.addEventListener("unload", () => {
+  if (resourcePollTimer) clearInterval(resourcePollTimer);
   urlManager.revokeAll();
 });
 
@@ -886,6 +890,11 @@ function setupListeners() {
   g("importThemeBtn").addEventListener("click", () => g("importThemeFile").click());
   g("importThemeFile").addEventListener("change", importThemeJson);
   g("runDiagBtn").addEventListener("click", runTabDiagnostic);
+  g("refreshResBtn")?.addEventListener("click", () => { refreshStorageStats(); refreshLiveResources(); });
+  g("resourceStrip")?.addEventListener("click", () => {
+    document.querySelector('.tab[data-tab="tools"]')?.click();
+    refreshLiveResources();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1135,14 +1144,78 @@ function renderChatList() {
 // ---------------------------------------------------------------------------
 async function refreshStorageStats() {
   const box = g("storageStatsBox");
-  if (!box) return;
   try {
-    const { bytesInUse, mediaCount } = await getStorageBreakdown();
+    const { bytesInUse, mediaCount, mediaBytes, settingsBytes, orphanCount, orphanBytes } =
+      await getStorageBreakdown(settings, chatSettings);
     const chatsCount = Object.keys(chatSettings).length;
     const usedText = bytesInUse != null ? formatBytes(bytesInUse) : "Unavailable";
-    box.textContent = `Storage used: ${usedText} • ${mediaCount} media file(s) • ${chatsCount} custom chat(s)`;
-  } catch (e) {
-    box.textContent = "Unable to inspect storage.";
+    if (box) {
+      const orphanNote = orphanCount > 0 ? ` • ${orphanCount} orphan (${formatBytes(orphanBytes)})` : " • 0 orphans";
+      box.textContent = `Disk used: ${usedText} (${mediaCount} media: ${formatBytes(mediaBytes ?? 0)}, settings: ${formatBytes(settingsBytes ?? 0)})${orphanNote} • ${chatsCount} custom chat(s)`;
+    }
+    if (g("resStripDisk")) g("resStripDisk").textContent = bytesInUse != null ? formatBytes(bytesInUse) : "—";
+    if (g("resDiskVal")) g("resDiskVal").textContent = usedText;
+    if (g("resDiskSub")) {
+      g("resDiskSub").textContent = orphanCount > 0
+        ? `${mediaCount} media • ${orphanCount} orphan (${formatBytes(orphanBytes)})`
+        : `${mediaCount} media • ${formatBytes(settingsBytes ?? 0)} cfg`;
+    }
+  } catch {
+    if (box) box.textContent = "Unable to inspect storage.";
+  }
+}
+
+async function refreshLiveResources() {
+  try {
+    const tab = await findWhatsAppTab();
+    if (!tab?.id) {
+      if (g("resStripRam")) g("resStripRam").textContent = "Idle";
+      if (g("resStripCpu")) g("resStripCpu").textContent = "0ms";
+      if (g("resStripGpu")) g("resStripGpu").textContent = "Off";
+      if (g("resRamVal")) g("resRamVal").textContent = "Tab closed";
+      if (g("resCpuVal")) g("resCpuVal").textContent = "0 ms";
+      if (g("resGpuVal")) { g("resGpuVal").textContent = "Off"; g("resGpuVal").className = "res-val"; }
+      return;
+    }
+    const diag = await chrome.tabs.sendMessage(tab.id, { type: "RUN_DIAGNOSTIC" });
+    const r = diag?.resources;
+    if (!r) return;
+
+    const ramStr = `~${formatBytes(r.estMediaRamBytes || 0)}`;
+    const cpuStr = r.activeFxCanvases > 0 ? `${r.fxFrameMs.toFixed(1)}ms` : `${(r.lastBatchMs || 0).toFixed(1)}ms`;
+    const gpuTier = r.gpuLoadTier || "Low";
+    const tierCls = gpuTier === "High" ? "tier-high" : gpuTier === "Medium" ? "tier-med" : "";
+
+    if (g("resStripRam")) g("resStripRam").textContent = ramStr;
+    if (g("resStripCpu")) g("resStripCpu").textContent = r.activeFxCanvases > 0 ? `${r.fxFrameMs.toFixed(1)}ms` : "Idle";
+    if (g("resStripGpu")) g("resStripGpu").textContent = gpuTier;
+
+    if (g("resRamVal")) g("resRamVal").textContent = ramStr;
+    if (g("resRamSub")) {
+      const heapNote = r.tabJsHeapBytes ? ` • Tab JS ${formatBytes(r.tabJsHeapBytes)}` : "";
+      g("resRamSub").textContent = `Blobs ${formatBytes(r.blobCacheBytes || 0)}${heapNote}`;
+    }
+    if (g("resCpuVal")) {
+      g("resCpuVal").textContent = r.activeFxCanvases > 0
+        ? `${r.fxFrameMs.toFixed(1)}ms (${r.fxCpuPctOfFrameBudget}%)`
+        : `${(r.lastBatchMs || 0).toFixed(1)}ms batch`;
+    }
+    if (g("resCpuSub")) {
+      g("resCpuSub").textContent = r.activeFxCanvases > 0
+        ? `of 16.7ms 60Hz budget • ${r.activeFxCanvases} FX`
+        : `FX idle • 0ms frame cost`;
+    }
+    if (g("resGpuVal")) {
+      g("resGpuVal").textContent = gpuTier;
+      g("resGpuVal").className = `res-val ${tierCls}`.trim();
+    }
+    if (g("resGpuSub")) {
+      g("resGpuSub").textContent = `${r.blurEnabledCount} blurs • ${r.activeVideos} vid (${r.pooledVideos} pool) • ${r.slideLayersCount} slide`;
+    }
+  } catch {
+    if (g("resStripRam")) g("resStripRam").textContent = "—";
+    if (g("resStripCpu")) g("resStripCpu").textContent = "—";
+    if (g("resStripGpu")) g("resStripGpu").textContent = "—";
   }
 }
 
