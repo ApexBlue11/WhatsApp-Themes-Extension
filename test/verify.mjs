@@ -887,6 +887,32 @@ async function run() {
     const { data: rainShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSession);
     fs.writeFileSync(path.join(SCREENSHOT_DIR, 'wa-rain-bubbles.png'), Buffer.from(rainShot, 'base64'));
 
+    // Sakura petal FX (chat + sidebar + scroll-locked resting petal caps + zero overflow on 5-pill row)
+    await evalInSession(cdp, popupSession, `
+      (() => {
+        document.querySelector('#weatherSegGroup .weather-pill[data-weather="sakura"]').click();
+        document.querySelector('#sidebarWeatherSegGroup .weather-pill[data-sb-weather="sakura"]').click();
+        document.getElementById('applyBtn').click();
+      })()
+    `);
+    const sakuraDiag = await waitFor(async () => {
+      const diag = await queryDiag();
+      const d = diag?.weather;
+      const sb = diag?.sidebarWeather;
+      return d?.running && d.effect === 'sakura' && d.particles >= 12 && d.domCaps >= 2 && sb?.effect === 'sakura' && sb.running ? { d, sb } : null;
+    }, 5000, 'chat + sidebar sakura petals & resting petal caps');
+    const fxOverflow = await evalInSession(cdp, popupSession, `({ sw: document.querySelector('.popup-main').scrollWidth, cw: document.querySelector('.popup-main').clientWidth })`);
+    assert.ok(fxOverflow.sw <= fxOverflow.cw, `FX tab horizontal overflow with Sakura 5-pill row: ${fxOverflow.sw} > ${fxOverflow.cw}`);
+    await evalInSession(cdp, waSession, `
+      document.querySelector('[data-testid="conversation-compose-box-input"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    `);
+    await sleep(160);
+    const { data: sakuraShot } = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSession);
+    fs.writeFileSync(path.join(SCREENSHOT_DIR, 'wa-sakura-bubbles.png'), Buffer.from(sakuraShot, 'base64'));
+    const { data: fxSakuraPopup } = await cdp.send('Page.captureScreenshot', { format: 'png' }, popupSession);
+    fs.writeFileSync(path.join(SCREENSHOT_DIR, 'popup-fx-sakura.png'), Buffer.from(fxSakuraPopup, 'base64'));
+    console.log('PASS: Chat + Sidebar Sakura FX active with scroll-locked resting petal caps & 0 overflow:', JSON.stringify(sakuraDiag));
+
     await evalInSession(cdp, popupSession, `
       (() => {
         document.querySelector('#weatherSegGroup .weather-pill[data-weather="off"]').click();
@@ -901,6 +927,7 @@ async function run() {
       return !hasAnyCanvas && !diag?.weather?.running && !diag?.sidebarWeather?.running;
     }, 3000, 'weather canvases & DOM caps torn down when set to Off');
     console.log('PASS: Chat + Sidebar Weather FX canvases and DOM caps completely removed when toggled Off!');
+    await sleep(420); // Let popup auto-save settle before direct storage write in slideshow test
 
     // 1d. Test Global + Sidebar Slideshow (smooth dual-layer crossfade) & Per-Chat Weather FX Override (Rain vs Snow!)
     await evalInSession(cdp, popupSession, `

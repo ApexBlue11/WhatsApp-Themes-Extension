@@ -113,6 +113,7 @@ let activeSidebarWpState = { sig: null, mediaKey: null, type: null, containerEl:
 
 // Atmosphere v3 (Scroll-locked DOM bubble/card caps + dual canvas sky/drips)
 let weatherSnowSprite = null;
+let weatherSakuraSprites = null;
 let chatWeatherEngine = null;
 let sidebarWeatherEngine = null;
 let nextBubbleSeed = 1;
@@ -1220,6 +1221,18 @@ function applyGlobalCSS() {
       top: 0 !important;
       transform-origin: center top !important;
     }
+    .wa-weather-cap[data-wa-cap="sakura"] {
+      bottom: calc(100% - 4px) !important;
+      height: 14px !important;
+      transform-origin: center bottom !important;
+      will-change: transform;
+    }
+    .wa-weather-cap[data-wa-cap="sakura"].wa-cap-inset {
+      bottom: auto !important;
+      top: 0 !important;
+      transform-origin: center top !important;
+    }
+    .wa-weather-cap[data-wa-cap="sakura"] svg,
     .wa-weather-cap[data-wa-cap="snow"] svg {
       display: block !important;
       width: 100% !important;
@@ -1259,6 +1272,13 @@ function applyGlobalCSS() {
     .wa-weather-hang-drip[data-fx="rain"] {
       background: radial-gradient(circle at 35% 65%, rgba(255, 255, 255, 0.92), rgba(186, 230, 253, 0.85));
       box-shadow: 0 1px 3px rgba(125, 211, 252, 0.4);
+    }
+    .wa-weather-hang-drip[data-fx="sakura"] {
+      width: 7px !important;
+      height: 5.5px !important;
+      border-radius: 75% 15% 75% 45% !important;
+      background: linear-gradient(135deg, #fff1f5 0%, #fbcfe8 48%, #f472b6 100%);
+      box-shadow: 0 1px 4px rgba(244, 114, 182, 0.45);
     }
   `);
 
@@ -1774,7 +1794,7 @@ window.waThemesDiagnostic = function waThemesDiagnostic() {
   const bubblesCount = document.querySelectorAll(SEL.bubbleSelectors.join(',')).length;
 
     return {
-      version: '3.1.0',
+      version: '3.2.0',
       enabled: !!globalSettings.enabled,
       performanceMode: !!globalSettings.performanceMode,
       currentChatName,
@@ -3066,8 +3086,8 @@ async function openChatSettingsModal(chatName) {
       .wa-tm-bghead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:4px;}
       .wa-tm-bglabel{font-size:10.5px;font-weight:700;color:#cbd5e1;letter-spacing:.3px;}
       .wa-tm-fields.is-disabled{opacity:.38;pointer-events:none;}
-      .wa-tm-fx-pills{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:7px;}
-      .wa-tm-fx-pill{padding:5px 4px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:#17232f;color:#cbd5e1;font-size:11px;font-weight:600;cursor:pointer;}
+      .wa-tm-fx-pills{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-bottom:7px;}
+      .wa-tm-fx-pill{padding:5px 2px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:#17232f;color:#cbd5e1;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;}
       .wa-tm-fx-pill.active{background:linear-gradient(135deg,rgba(0,217,171,.2),rgba(56,189,248,.18));border-color:#38bdf8;color:#fff;}
       .wa-tm-slide-strip{display:flex;gap:5px;overflow-x:auto;padding:4px 0 2px;scrollbar-width:thin;}
       .wa-tm-slide-item{position:relative;flex:0 0 46px;height:46px;border-radius:6px;overflow:hidden;border:1px solid rgba(255,255,255,0.12);background:#0c141d;}
@@ -3159,8 +3179,9 @@ async function openChatSettingsModal(chatName) {
           <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'off' ? 'active' : ''}" data-mfx="off">Off</button>
           <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'snow' ? 'active' : ''}" data-mfx="snow">❄️ Snow</button>
           <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'rain' ? 'active' : ''}" data-mfx="rain">🌧️ Rain</button>
+          <button type="button" class="wa-tm-fx-pill ${modalWeatherMode === 'sakura' ? 'active' : ''}" data-mfx="sakura">🌸 Sakura</button>
         </div>
-        <div id="wa-modal-fx-extra" style="display:${modalWeatherMode === 'snow' || modalWeatherMode === 'rain' ? 'block' : 'none'};">
+        <div id="wa-modal-fx-extra" style="display:${modalWeatherMode === 'snow' || modalWeatherMode === 'rain' || modalWeatherMode === 'sakura' ? 'block' : 'none'};">
           <div class="wa-tm-row">
             <label>Intensity</label>
             <input type="range" id="wa-fx-density" min="10" max="100" value="${fxDensityVal}" class="wa-tm-range">
@@ -3484,7 +3505,7 @@ async function openChatSettingsModal(chatName) {
     btn.addEventListener('click', () => {
       modalWeatherMode = btn.dataset.mfx || 'inherit';
       document.querySelectorAll('#wa-modal-fx-pills .wa-tm-fx-pill').forEach((b) => b.classList.toggle('active', b === btn));
-      if (fxExtra) fxExtra.style.display = (modalWeatherMode === 'snow' || modalWeatherMode === 'rain') ? 'block' : 'none';
+      if (fxExtra) fxExtra.style.display = (modalWeatherMode === 'snow' || modalWeatherMode === 'rain' || modalWeatherMode === 'sakura') ? 'block' : 'none';
     });
   });
 
@@ -3562,7 +3583,7 @@ async function openChatSettingsModal(chatName) {
       next.wallpaperZoom = clamp(parseInt(document.getElementById('wa-opt-wp-zoom').value, 10) || 100, 100, 200);
 
       next.weatherEffect = modalWeatherMode;
-      if (modalWeatherMode === 'snow' || modalWeatherMode === 'rain') {
+      if (modalWeatherMode === 'snow' || modalWeatherMode === 'rain' || modalWeatherMode === 'sakura') {
         next.weatherDensity = parseInt(document.getElementById('wa-fx-density').value, 10);
         next.weatherSnowPile = parseInt(document.getElementById('wa-fx-pile').value, 10);
         next.weatherDripRate = parseInt(document.getElementById('wa-fx-drip').value, 10);
@@ -3666,7 +3687,7 @@ function resolvedChatWeather(chatName) {
   const effect = overrideFx && overrideFx !== 'inherit'
     ? overrideFx
     : (globalSettings.weatherEffect || 'off');
-  if (effect !== 'snow' && effect !== 'rain') {
+  if (effect !== 'snow' && effect !== 'rain' && effect !== 'sakura') {
     return { effect: 'off', density: 45, snowPile: 65, dripRate: 25, bubbleFX: false };
   }
   return {
@@ -3684,7 +3705,7 @@ function resolvedSidebarWeather() {
   }
   const mode = globalSettings.sidebarWeatherEffect || 'inherit';
   const effect = mode === 'inherit' ? (globalSettings.weatherEffect || 'off') : mode;
-  if (effect !== 'snow' && effect !== 'rain') {
+  if (effect !== 'snow' && effect !== 'rain' && effect !== 'sakura') {
     return { effect: 'off', density: 35, snowPile: 55, dripRate: 18, bubbleFX: false };
   }
   return {
@@ -3697,10 +3718,83 @@ function resolvedSidebarWeather() {
 }
 
 function shouldWeatherAnimateFor(cfg) {
-  if (!cfg || (cfg.effect !== 'snow' && cfg.effect !== 'rain')) return false;
+  if (!cfg || (cfg.effect !== 'snow' && cfg.effect !== 'rain' && cfg.effect !== 'sakura')) return false;
   if (document.hidden) return false;
   if (globalSettings.pauseVideoWhenUnfocused && !document.hasFocus()) return false;
   return true;
+}
+
+function getSakuraSprites() {
+  if (weatherSakuraSprites) return weatherSakuraSprites;
+  const makePetal = (tip, mid, base, glow) => {
+    const c = document.createElement('canvas');
+    c.width = 28;
+    c.height = 28;
+    const g = c.getContext('2d');
+    if (g) {
+      g.translate(14, 14);
+      const grad = g.createLinearGradient(0, -10, 0, 10);
+      grad.addColorStop(0, tip);
+      grad.addColorStop(0.55, mid);
+      grad.addColorStop(1, base);
+      g.fillStyle = grad;
+      g.shadowColor = glow;
+      g.shadowBlur = 4;
+      // Authentic notched cherry-blossom petal silhouette
+      g.beginPath();
+      g.moveTo(0, -6.5);
+      g.bezierCurveTo(2.4, -11.5, 9.2, -8.5, 7.6, 0.4);
+      g.bezierCurveTo(6.6, 6.2, 2.2, 9.8, 0, 10.6);
+      g.bezierCurveTo(-2.2, 9.8, -6.6, 6.2, -7.6, 0.4);
+      g.bezierCurveTo(-9.2, -8.5, -2.4, -11.5, 0, -6.5);
+      g.closePath();
+      g.fill();
+      g.shadowBlur = 0;
+      g.strokeStyle = 'rgba(255, 255, 255, 0.36)';
+      g.lineWidth = 0.7;
+      g.stroke();
+    }
+    return c;
+  };
+  weatherSakuraSprites = [
+    makePetal('#fff5f8', '#fbcfe8', '#f472b6', 'rgba(244,114,182,0.35)'),
+    makePetal('#fff1f2', '#fda4af', '#ec4899', 'rgba(251,113,133,0.32)'),
+  ];
+  return weatherSakuraSprites;
+}
+
+function buildSakuraSvgMarkup(width, radius, seed, densityFactor) {
+  const safeW = Math.max(40, Math.round(width));
+  const r = Math.min(radius, safeW * 0.42);
+  const svgH = 14;
+  const baseLine = svgH - 3;
+  const span = Math.max(20, safeW - r * 0.4 - 16);
+  const slots = Math.max(2, Math.min(9, Math.round((safeW / 68) * (0.65 + densityFactor * 0.6))));
+  const petals = [];
+  for (let i = 0; i < slots; i++) {
+    const hash = Math.abs(Math.sin(seed * 17.3 + i * 31.7));
+    const hash2 = Math.abs(Math.cos(seed * 11.1 + i * 19.3));
+    const hash3 = Math.abs(Math.sin(seed * 7.9 + i * 47.1));
+    if (i > 0 && hash3 < 0.28) continue; // natural irregular clustering, never a rigid row
+    const u = Math.min(0.96, Math.max(0.04, (i + hash * 0.85) / slots));
+    const x = r * 0.2 + 8 + u * span;
+    const cornerDrop = exactCornerDrop(x, 0, safeW, r) * 0.55;
+    const y = baseLine + cornerDrop - hash2 * 1.8;
+    const rot = -58 + hash * 116;
+    const sc = 0.62 + hash2 * 0.52;
+    const fill = i % 2 === 0 ? '#fbcfe8' : '#f9a8d4';
+    const edge = i % 2 === 0 ? '#fff5f8' : '#fce7f3';
+    petals.push(
+      `<g transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${sc.toFixed(2)})">` +
+      `<path d="M0,-3.2 C1.5,-6 5.2,-4.4 4.2,0.4 C3.4,3.5 1.1,5 0,5.4 C-1.1,5 -3.4,3.5 -4.2,0.4 C-5.2,-4.4 -1.5,-6 0,-3.2 Z" fill="${fill}" stroke="${edge}" stroke-width="0.55" opacity="0.93"/>` +
+      `</g>`
+    );
+  }
+  if (!petals.length) {
+    const cx = safeW * 0.5;
+    petals.push(`<g transform="translate(${cx.toFixed(1)},${(baseLine - 0.5).toFixed(1)}) rotate(18) scale(0.85)"><path d="M0,-3.2 C1.5,-6 5.2,-4.4 4.2,0.4 C3.4,3.5 1.1,5 0,5.4 C-1.1,5 -3.4,3.5 -4.2,0.4 C-5.2,-4.4 -1.5,-6 0,-3.2 Z" fill="#fbcfe8" stroke="#fff5f8" stroke-width="0.55" opacity="0.92"/></g>`);
+  }
+  return `<svg viewBox="0 0 ${safeW} ${svgH}" preserveAspectRatio="xMidYMax meet" aria-hidden="true">${petals.join('')}</svg>`;
 }
 
 function getSnowSprite() {
@@ -3843,6 +3937,16 @@ function ensureDomWeatherCap(el, ownerKey, fx, snowPileMax, width, radius, isIns
     }
     const scaleY = clamp(meta.pile ?? 0.74, 0.42, 1.08);
     cap.style.transform = `scaleY(${scaleY.toFixed(3)})`;
+  } else if (fx === 'sakura') {
+    cap.classList.toggle('wa-cap-inset', Boolean(isInset));
+    const widthBucket = Math.round(width / 16) * 16;
+    const densityBucket = Math.round(clamp(snowPileMax / 7, 0.25, 1) * 4) / 4;
+    const nextKey = `sakura|${widthBucket}|${Math.round(radius)}|${densityBucket}|${isInset ? 1 : 0}`;
+    if (meta.capKey !== nextKey) {
+      cap.innerHTML = buildSakuraSvgMarkup(width, radius, meta.seed, densityBucket);
+      meta.capKey = nextKey;
+    }
+    cap.style.transform = '';
   } else {
     cap.classList.remove('wa-cap-inset');
     cap.style.transform = '';
@@ -3906,6 +4010,26 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
         amp: (isSidebar ? 4 : 6) + layer * (isSidebar ? 9 : 14),
       };
     }
+    if (fx === 'sakura') {
+      const layer = Math.random();
+      const size = (isSidebar ? 9 : 10.5) + layer * (isSidebar ? 7 : 9.5);
+      return {
+        x: randomY ? Math.random() * w : -20 + Math.random() * (w + 60),
+        y: randomY ? Math.random() * h : -18 - Math.random() * 34,
+        vx: -14 - layer * 16 + Math.random() * 12,
+        vy: (isSidebar ? 22 : 24) + layer * 28 + Math.random() * 8,
+        size,
+        alpha: 0.48 + layer * 0.46,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() < 0.5 ? -1 : 1) * (0.9 + Math.random() * 1.9),
+        tilt: Math.random() * Math.PI * 2,
+        tiltSpeed: 1.8 + Math.random() * 2.6,
+        phase: Math.random() * Math.PI * 2,
+        freq: 0.75 + Math.random() * 1.1,
+        amp: (isSidebar ? 12 : 22) + layer * (isSidebar ? 12 : 20),
+        variant: Math.random() < 0.55 ? 0 : 1,
+      };
+    }
     const depth = Math.random();
     const bucket = depth < 0.35 ? 0 : depth < 0.75 ? 1 : 2;
     return {
@@ -3921,7 +4045,9 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
   function reconcileParticleCount(fx, density, w, h) {
     const target = fx === 'snow'
       ? Math.round((isSidebar ? 10 : 18) + (density / 100) * (isSidebar ? 48 : 82))
-      : Math.round((isSidebar ? 14 : 28) + (density / 100) * (isSidebar ? 58 : 104));
+      : fx === 'sakura'
+        ? Math.round((isSidebar ? 8 : 14) + (density / 100) * (isSidebar ? 28 : 50))
+        : Math.round((isSidebar ? 14 : 28) + (density / 100) * (isSidebar ? 58 : 104));
 
     if (activeEffect !== fx) {
       activeEffect = fx;
@@ -4121,6 +4247,29 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
         ctx.drawImage(sprite, p.x - d * 0.5, p.y - d * 0.5, d, d);
       }
       ctx.globalAlpha = 1;
+    } else if (cfg.effect === 'sakura') {
+      const sprites = getSakuraSprites();
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.x += (p.vx + gust * 0.85 + Math.sin(timeSec * p.freq + p.phase) * p.amp) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.rotSpeed * dt;
+        p.tilt += p.tiltSpeed * dt;
+
+        if (p.y > h + 22 || p.x < -30 || p.x > w + 36) {
+          Object.assign(p, spawnParticle('sakura', w, h, false));
+        }
+
+        const flip = 0.24 + 0.76 * Math.abs(Math.cos(p.tilt));
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.scale(flip, 1);
+        ctx.drawImage(sprites[p.variant], -p.size * 0.5, -p.size * 0.5, p.size, p.size);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
     } else {
       const bucketPaths = [new Path2D(), new Path2D(), new Path2D()];
       for (let i = 0; i < particles.length; i++) {
@@ -4200,8 +4349,11 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
           }
         }
 
-        d.vy += (d.fx === 'snow' ? 280 : 410) * dt;
+        d.vy += (d.fx === 'snow' ? 280 : d.fx === 'sakura' ? 95 : 410) * dt;
         d.y += d.vy * dt;
+        if (d.fx === 'sakura') {
+          d.x += Math.sin(d.age * 5.2 + d.dxFromLeft) * 28 * dt;
+        }
 
         let hit = d.y > h + 12;
         if (!hit) {
@@ -4232,7 +4384,16 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
           drips.splice(i, 1);
           continue;
         }
-        drawTeardrop(ctx, d.x, d.y, d.radius, Math.min(11, d.vy * 0.026), d.fx);
+        if (d.fx === 'sakura') {
+          const ps = getSakuraSprites()[0];
+          ctx.save();
+          ctx.translate(d.x, d.y);
+          ctx.rotate(d.age * 3.1);
+          ctx.drawImage(ps, -5.5, -5.5, 11, 11);
+          ctx.restore();
+        } else {
+          drawTeardrop(ctx, d.x, d.y, d.radius, Math.min(11, d.vy * 0.026), d.fx);
+        }
       }
 
       for (let i = ripples.length - 1; i >= 0; i--) {
@@ -4262,7 +4423,11 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
         const a = Math.max(0, sp.life / sp.maxLife) * 0.78;
-        ctx.fillStyle = sp.fx === 'snow' ? `rgba(241, 248, 255, ${a.toFixed(2)})` : `rgba(186, 230, 253, ${a.toFixed(2)})`;
+        ctx.fillStyle = sp.fx === 'snow'
+          ? `rgba(241, 248, 255, ${a.toFixed(2)})`
+          : sp.fx === 'sakura'
+            ? `rgba(251, 207, 232, ${a.toFixed(2)})`
+            : `rgba(186, 230, 253, ${a.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, sp.r || 1.0, 0, Math.PI * 2);
         ctx.fill();
@@ -4322,17 +4487,17 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
     if (!shouldWeatherAnimateFor(cfg) || !cfg.bubbleFX) return;
     const composeSurf = surfaces.find((s) => s.isCompose);
     if (!composeSurf) return;
-    const count = cfg.effect === 'snow' ? 11 : 6;
+    const count = cfg.effect === 'snow' ? 11 : cfg.effect === 'sakura' ? 9 : 6;
     for (let i = 0; i < count && splashes.length < 48; i++) {
       splashes.push({
         fx: cfg.effect,
         x: composeSurf.left + 16 + Math.random() * Math.max(20, composeSurf.width - 32),
         y: composeSurf.top - 1,
-        vx: -34 + Math.random() * 68,
-        vy: -(32 + Math.random() * 52),
-        r: cfg.effect === 'snow' ? 1.2 + Math.random() * 1.1 : 1.0,
-        life: 0.42 + Math.random() * 0.24,
-        maxLife: 0.66,
+        vx: -38 + Math.random() * 76,
+        vy: -(cfg.effect === 'sakura' ? 42 + Math.random() * 44 : 32 + Math.random() * 52),
+        r: cfg.effect === 'snow' ? 1.2 + Math.random() * 1.1 : cfg.effect === 'sakura' ? 2.1 + Math.random() * 1.2 : 1.0,
+        life: cfg.effect === 'sakura' ? 0.56 + Math.random() * 0.28 : 0.42 + Math.random() * 0.24,
+        maxLife: cfg.effect === 'sakura' ? 0.84 : 0.66,
       });
     }
     if (cfg.effect === 'snow' && composeSurf.meta) {
@@ -4345,7 +4510,7 @@ function createWeatherEngine({ key, getHost, getScrollContainer, getConfig, getS
   function sync() {
     const cfg = getConfig();
     const host = getHost();
-    const active = (cfg.effect === 'snow' || cfg.effect === 'rain') && Boolean(host);
+    const active = (cfg.effect === 'snow' || cfg.effect === 'rain' || cfg.effect === 'sakura') && Boolean(host);
 
     if (!active) {
       stop(true);

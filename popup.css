@@ -281,6 +281,8 @@ input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.14); }
 .weather-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .weather-seg-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .weather-seg-4 .weather-pill { padding: 6px 3px; font-size: 11px; }
+.weather-seg-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.weather-seg-5 .weather-pill { padding: 6px 2px; font-size: 10px; white-space: nowrap; }
 .weather-pill {
   padding: 7px 6px; border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.1);

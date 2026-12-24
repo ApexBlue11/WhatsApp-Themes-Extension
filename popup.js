@@ -291,7 +291,7 @@ function updateMiniChatPreview() {
   pill.style.backdropFilter = (s.composeBoxBlur ?? 0) > 0 && !s.performanceMode ? `blur(${clamp(s.composeBoxBlur, 0, 16)}px)` : "none";
   if (badge) {
     const fx = s.performanceMode ? "off" : (s.weatherEffect || "off");
-    badge.textContent = fx === "snow" ? "❄ Snow" : fx === "rain" ? "🌧 Rain" : "FX Off";
+    badge.textContent = fx === "snow" ? "❄ Snow" : fx === "rain" ? "🌧 Rain" : fx === "sakura" ? "🌸 Sakura" : "FX Off";
   }
 }
 
@@ -412,6 +412,9 @@ function scheduleAutoSave() {
 
 async function applyAndNotify() {
   clearTimeout(autoSaveTimer);
+  clearTimeout(previewThrottleTimer);
+  previewThrottleTimer = null;
+  pendingPreviewFlag = false;
   settings = readSettingsFromUI();
   try {
     await saveSettings({ cleanupReplaced: true });
@@ -1090,7 +1093,7 @@ function renderChatList() {
     if (cs.weatherEffect && cs.weatherEffect !== "inherit") {
       const t = document.createElement("span");
       t.className = "tag fx";
-      t.textContent = cs.weatherEffect === "snow" ? "❄️ Snow" : cs.weatherEffect === "rain" ? "🌧️ Rain" : "FX Off";
+      t.textContent = cs.weatherEffect === "snow" ? "❄️ Snow" : cs.weatherEffect === "rain" ? "🌧️ Rain" : cs.weatherEffect === "sakura" ? "🌸 Sakura" : "FX Off";
       tags.appendChild(t);
     }
     if (cs.wallpaperBlur) {

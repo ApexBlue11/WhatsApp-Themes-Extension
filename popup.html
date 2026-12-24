@@ -442,16 +442,18 @@
             <option value="off">Off</option>
             <option value="snow">Snowfall</option>
             <option value="rain">Rain</option>
+            <option value="sakura">Sakura</option>
           </select>
         </div>
 
-        <div class="weather-seg" id="weatherSegGroup">
+        <div class="weather-seg-4" id="weatherSegGroup">
           <button type="button" class="weather-pill active" data-weather="off">✨ Off</button>
           <button type="button" class="weather-pill" data-weather="snow">❄️ Snow</button>
           <button type="button" class="weather-pill" data-weather="rain">🌧️ Rain</button>
+          <button type="button" class="weather-pill" data-weather="sakura">🌸 Sakura</button>
         </div>
         <div class="hint-text" style="margin-top:6px;">
-          Snow piles gently onto the typing bar &amp; chat bubbles; rain glistens &amp; occasionally drips from higher messages.
+          Snow piles gently onto bubbles; rain glistens &amp; drips; sakura petals tumble in the breeze &amp; rest along edges.
         </div>
 
         <div class="row">
@@ -486,13 +488,15 @@
             <option value="off">Off</option>
             <option value="snow">Snow</option>
             <option value="rain">Rain</option>
+            <option value="sakura">Sakura</option>
           </select>
         </div>
-        <div class="weather-seg-4" id="sidebarWeatherSegGroup">
-          <button type="button" class="weather-pill active" data-sb-weather="inherit">Inherit</button>
+        <div class="weather-seg-5" id="sidebarWeatherSegGroup">
+          <button type="button" class="weather-pill active" data-sb-weather="inherit">Auto</button>
           <button type="button" class="weather-pill" data-sb-weather="off">Off</button>
           <button type="button" class="weather-pill" data-sb-weather="snow">❄️ Snow</button>
           <button type="button" class="weather-pill" data-sb-weather="rain">🌧️ Rain</button>
+          <button type="button" class="weather-pill" data-sb-weather="sakura">🌸 Sakura</button>
         </div>
         <div class="row" style="margin-top:7px;">
           <label for="sidebarWeatherDensity">Sidebar intensity</label>
@@ -500,7 +504,7 @@
           <span class="range-label"><span id="sidebarWeatherDensityVal">35</span>%</span>
         </div>
         <div class="row">
-          <label for="sidebarWeatherCards">Chat card snow &amp; rain rims</label>
+          <label for="sidebarWeatherCards">Chat card FX accumulation</label>
           <label class="toggle small">
             <input type="checkbox" id="sidebarWeatherCards" checked>
             <span class="toggle-slider"></span>

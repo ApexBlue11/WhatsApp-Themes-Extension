@@ -299,8 +299,8 @@ function computeContrastMode(bubbleHex, opacityPct = 100, backdropHex = "#101820
 }
 
 const VALID_STARTUP_MODES = new Set(["aurora", "minimal", "off"]);
-const VALID_WEATHER_MODES = new Set(["off", "snow", "rain"]);
-const VALID_SIDEBAR_WEATHER_MODES = new Set(["inherit", "off", "snow", "rain"]);
+const VALID_WEATHER_MODES = new Set(["off", "snow", "rain", "sakura"]);
+const VALID_SIDEBAR_WEATHER_MODES = new Set(["inherit", "off", "snow", "rain", "sakura"]);
 const SAFE_FONT_RE = /^[a-zA-Z0-9\s,'"-]{0,80}$/;
 
 /**

@@ -1,6 +1,6 @@
-# WhatsApp Themes v3.1
+# WhatsApp Themes v3.2
 
-> **High-performance glassmorphism themes, Antigravity Zen UI, multi-image crossfade slideshows (global, per-chat & sidebar), smart full-bleed auto-trim bar cropping & zoom, scroll-locked Snow/Rain Weather FX (per-chat & sidebar), startup splash, and instant-cached video wallpapers for WhatsApp Web.**
+> **High-performance glassmorphism themes, Antigravity Zen UI, multi-image crossfade slideshows (global, per-chat & sidebar), smart full-bleed auto-trim bar cropping & zoom, scroll-locked Snow/Rain/Sakura Weather FX (per-chat & sidebar), startup splash, and instant-cached video wallpapers for WhatsApp Web.**
 
 [![Download ZIP](https://img.shields.io/badge/Download-ZIP-orange?style=for-the-badge&logo=github)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/archive/refs/heads/main.zip)
 [![Download Installer](https://img.shields.io/badge/Download-Installer.bat-blue?style=for-the-badge&logo=windows)](https://github.com/ApexBlue11/WhatsApp-Themes-Extension/raw/main/install.bat?download=)
@@ -12,6 +12,10 @@ To install without downloading any executables or triggering Antivirus/SmartScre
 ```powershell
 irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension/main/install.ps1 | iex
 ```
+
+## What's New in v3.2.0
+
+- **Sakura Cherry-Blossom FX (`🌸 Sakura`):** Available globally, per chat, and independently for the Sidebar (`Off / Snow / Rain / Sakura`). Renders pre-rendered notched blush & rose petal sprites with 3D tumbling breeze physics, scroll-locked SVG resting petal caps along message bubbles/typing pill/chat cards, gentle drifting petal detachments, and an Enter-key blossom burst.
 
 ## What's New in v3.1.0
 
@@ -44,7 +48,7 @@ irm -useb https://raw.githubusercontent.com/ApexBlue11/WhatsApp-Themes-Extension
 - **Startup Splash & Live Animations**:
   - `document_start` animated startup reveal (`Aurora Glass`, `Minimal`, or `Off`) using zero-blur radial-gradient aurora orbs and subtle starlight dots while suppressing WhatsApp's flat loading screen.
   - Smooth chat-open transitions, outgoing/incoming bubble pop-ins, Enter-key send pulse, and a 3-dot cyan/teal **typing indicator wave** in both the header and sidebar.
-- **Atmosphere Weather FX (`Off` / `Snow` / `Rain` — Chat, Per-Chat & Sidebar)**:
+- **Atmosphere Weather FX (`Off` / `Snow` / `Rain` / `Sakura` — Chat, Per-Chat & Sidebar)**:
   - Pre-rendered bokeh snow sprites, scroll-locked SVG snowdrift caps hugging the rounded shoulders of the typing pill, message bubbles, and sidebar chat cards, plus **Send-Pulse Snow Puff** on `Enter`.
   - 2-layer parallax slanted rain (alpha-bucketed strokes), wet rim glints, expanding elliptical splash ripples, and occasional scroll-locked hanging teardrop drips off higher messages (adjustable drip rate, intensity, and pile thickness).
   - Auto-pauses when hidden/unfocused or in Low-GPU mode; completely removes canvases and DOM caps when toggled `Off`.
@@ -86,7 +90,7 @@ Both chat and sidebar wallpapers (image and video) inject dedicated elements at 
 
 Main files:
 
-- `manifest.json` — MV3 manifest (`v3.1.0`), permissions, `document_start` splash + `document_idle` content scripts
+- `manifest.json` — MV3 manifest (`v3.2.0`), permissions, `document_start` splash + `document_idle` content scripts
 - `startup.js` — zero-blur animated startup splash screen
 - `shared-utils.js` — defaults, presets, WCAG 2.1 contrast solver, schema sanitizer, image/video/slideshow optimizer (`WA_SLIDESHOW_MAX_IMAGES = 30`), split storage & LRU URL manager (`maxCache = 24`)
 - `content.js` — WDS transparency/single-border engine, diffed settings fast-path, scoped observers, dual-layer crossfade slideshow controller, video pool, animations, dual scroll-locked Weather FX v3 engine, and glass per-chat modal
