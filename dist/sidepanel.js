@@ -1002,6 +1002,9 @@
   var lastBundlePreview = null;
   var persistTimer = null;
   var previewTimer = null;
+  var localSeq = 0;
+  var pendingSyncCount = 0;
+  var syncChain = Promise.resolve();
   function setStatus(msg) {
     statusMsg = msg;
     const el = document.getElementById("statusBar");
@@ -1040,30 +1043,40 @@
       previewTimer = null;
     }
   }
+  function enqueueStateSync(snapshot, recordHistory) {
+    pendingSyncCount++;
+    syncChain = syncChain.then(async () => {
+      try {
+        const ack = await sendToWa({ type: "SET_STATE", state: snapshot, scope: "all", recordHistory });
+        if (!ack?.ok) {
+          await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: snapshot });
+        }
+      } finally {
+        pendingSyncCount = Math.max(0, pendingSyncCount - 1);
+      }
+    }).catch(() => void 0);
+    return syncChain;
+  }
   async function commitAndSync(immediate = false) {
-    state.updatedAt = Date.now();
+    localSeq++;
+    state.updatedAt = Math.max(Date.now(), (state.updatedAt || 0) + 1);
+    const snapshot = structuredClone(state);
     if (immediate) {
       flushTimers();
-      const ack = await sendToWa({ type: "SET_STATE", state, scope: "all", recordHistory: true });
-      if (!ack?.ok) {
-        await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
-      }
+      await enqueueStateSync(snapshot, true);
       await refreshDiag();
       return;
     }
     if (!previewTimer) {
       previewTimer = setTimeout(() => {
         previewTimer = null;
-        void sendToWa({ type: "SET_STATE", state, scope: "all", recordHistory: false });
+        void enqueueStateSync(structuredClone(state), false);
       }, 60);
     }
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      void (async () => {
-        const ack = await sendToWa({ type: "SET_STATE", state, scope: "all", recordHistory: true });
-        if (!ack?.ok) await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
-      })();
+      void enqueueStateSync(structuredClone(state), true);
     }, 220);
   }
   function bytesToBase64(bytes) {
@@ -1294,7 +1307,7 @@
       modeSel.appendChild(o);
     }
     modeSel.onchange = () => {
-      cfg.mode = modeSel.value;
+      state.media[surface].mode = modeSel.value;
       void commitAndSync(true);
       renderMediaPane();
     };
@@ -1325,15 +1338,16 @@
         setStatus("Upload failed \u2014 reload web.whatsapp.com and try again.");
         return;
       }
+      const live = state.media[surface];
       if (firstVid && ids.length === 0) {
-        cfg.mode = "video";
-        cfg.videoId = firstVid;
+        live.mode = "video";
+        live.videoId = firstVid;
       } else if (ids.length === 1) {
-        cfg.mode = "image";
-        cfg.mediaId = ids[0];
+        live.mode = "image";
+        live.mediaId = ids[0];
       } else if (ids.length > 1) {
-        cfg.mode = "slideshow";
-        cfg.slides = ids;
+        live.mode = "slideshow";
+        live.slides = ids;
       }
       await commitAndSync(true);
       renderMediaPane();
@@ -1383,42 +1397,42 @@
       fitSel.appendChild(o);
     }
     fitSel.onchange = () => {
-      cfg.fit = fitSel.value;
+      state.media[surface].fit = fitSel.value;
       void commitAndSync(true);
     };
     fitRow.appendChild(fitSel);
     card.appendChild(fitRow);
     card.append(
       makeSliderRow("Zoom", cfg.zoom, 100, 200, 2, (v) => `${v}%`, (v) => {
-        cfg.zoom = v;
+        state.media[surface].zoom = v;
         void commitAndSync(false);
       }, `media.${surface}.zoom`),
       makeSliderRow("Dim", cfg.dim, 0, 0.85, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => {
-        cfg.dim = v;
+        state.media[surface].dim = v;
         void commitAndSync(false);
       }, `media.${surface}.dim`),
       makeSliderRow("Blur", cfg.blur, 0, 24, 1, (v) => `${v}px`, (v) => {
-        cfg.blur = v;
+        state.media[surface].blur = v;
         void commitAndSync(false);
       }, `media.${surface}.blur`),
       makeSliderRow("Interval (s)", cfg.intervalSec, 2, 120, 1, (v) => `${v}s`, (v) => {
-        cfg.intervalSec = v;
+        state.media[surface].intervalSec = v;
         void commitAndSync(false);
       }, `media.${surface}.intervalSec`),
       makeSliderRow("Crossfade (ms)", cfg.transitionMs, 0, 2500, 50, (v) => `${v}`, (v) => {
-        cfg.transitionMs = v;
+        state.media[surface].transitionMs = v;
         void commitAndSync(false);
       }, `media.${surface}.transitionMs`),
       makeCheckRow("Shuffle slides", cfg.shuffle, (v) => {
-        cfg.shuffle = v;
+        state.media[surface].shuffle = v;
         void commitAndSync(true);
       }, `media.${surface}.shuffle`),
       makeCheckRow("Blur overscan", cfg.blurOverscan, (v) => {
-        cfg.blurOverscan = v;
+        state.media[surface].blurOverscan = v;
         void commitAndSync(true);
       }, `media.${surface}.blurOverscan`),
       makeCheckRow("Pause when hidden", cfg.pauseWhenHidden, (v) => {
-        cfg.pauseWhenHidden = v;
+        state.media[surface].pauseWhenHidden = v;
         void commitAndSync(true);
       }, `media.${surface}.pauseWhenHidden`)
     );
@@ -1434,10 +1448,11 @@
     clearBtn.className = "btn-danger";
     clearBtn.textContent = "Clear Surface";
     clearBtn.onclick = () => {
-      cfg.mode = "none";
-      cfg.mediaId = null;
-      cfg.videoId = null;
-      cfg.slides = [];
+      const live = state.media[surface];
+      live.mode = "none";
+      live.mediaId = null;
+      live.videoId = null;
+      live.slides = [];
       void commitAndSync(true);
       renderMediaPane();
     };
@@ -1456,10 +1471,12 @@
       const clr = document.createElement("button");
       clr.className = "chip-btn";
       clr.textContent = "Reset This Chat Wallpaper to Global";
-      clr.onclick = async () => {
-        await sendToWa({ type: "SET_CHAT_OVERRIDE", chatId: chat.id, override: { media: null } });
-        await refreshDiag();
-        renderMediaPane();
+      clr.onclick = () => {
+        if (state.chats[chat.id]) {
+          delete state.chats[chat.id].media;
+          state.chats[chat.id].updatedAt = Date.now();
+        }
+        void commitAndSync(true).then(() => renderMediaPane());
       };
       warn.appendChild(clr);
       el.appendChild(warn);
@@ -1574,11 +1591,17 @@
       o.selected = curOv === m;
       chatFxSel.appendChild(o);
     }
-    chatFxSel.onchange = async () => {
+    chatFxSel.onchange = () => {
       if (!chat?.id) return;
-      await sendToWa({ type: "SET_CHAT_OVERRIDE", chatId: chat.id, override: { fxMode: chatFxSel.value } });
-      state.chats[chat.id] = { ...state.chats[chat.id] || { updatedAt: Date.now() }, fxMode: chatFxSel.value, updatedAt: Date.now() };
-      setStatus(`Set FX for ${chat.displayName || chat.id} -> ${chatFxSel.value}`);
+      const fxVal = chatFxSel.value;
+      state.chats[chat.id] = {
+        ...state.chats[chat.id] || { updatedAt: Date.now() },
+        label: chat.displayName || state.chats[chat.id]?.label,
+        fxMode: fxVal,
+        updatedAt: Date.now()
+      };
+      void commitAndSync(true);
+      setStatus(`Set FX for ${chat.displayName || chat.id} -> ${fxVal}`);
     };
     chatFxRow.appendChild(chatFxSel);
     fxCard.appendChild(chatFxRow);
@@ -2045,6 +2068,7 @@
     else if (activeTab === "system") renderSystemPane();
   }
   async function refreshDiag() {
+    const mySeq = localSeq;
     const tab = await getWaTab();
     if (!tab?.id) {
       connState = "no-tab";
@@ -2056,7 +2080,9 @@
     if (res?.ok) {
       connState = "connected";
       diag = res;
-      if (res.state) state = sanitizeState(res.state);
+      if (res.state && mySeq === localSeq && !persistTimer && !previewTimer) {
+        state = sanitizeState(res.state);
+      }
     } else {
       connState = "stale-tab";
       diag = null;
@@ -2138,8 +2164,8 @@
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       const incoming = changes[STORAGE_KEYS.STATE]?.newValue;
-      if (area === "local" && incoming && !persistTimer && !previewTimer) {
-        if (typeof incoming.updatedAt === "number" && incoming.updatedAt === state.updatedAt) return;
+      if (area === "local" && incoming && !persistTimer && !previewTimer && pendingSyncCount === 0) {
+        if (typeof incoming.updatedAt === "number" && incoming.updatedAt <= state.updatedAt) return;
         state = sanitizeState(incoming);
         renderHeader();
       }
