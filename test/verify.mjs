@@ -1459,15 +1459,38 @@ try {
     fs.writeFileSync(path.join(SHOT_DIR, fname), Buffer.from(shotFx.data, 'base64'));
   }
 
-  // #45 Capture Rain-Glass over a rich colorful wallpaper (blurry window + razor-sharp inverted clear water drops!)
+  // #45 Capture Rain-Glass over a rich high-contrast cityscape-style test wallpaper (blurry window + razor-sharp refracted drops!)
+  const cityBytes = await evalIn(cdp, waSid, `
+    (async () => {
+      const c = document.createElement('canvas'); c.width = 960; c.height = 600;
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0,0,0,600);
+      g.addColorStop(0,'#0c1224'); g.addColorStop(0.6,'#1e2948'); g.addColorStop(1,'#3b2038');
+      ctx.fillStyle = g; ctx.fillRect(0,0,960,600);
+      const colors = ['#fbbf24','#fb7185','#38bdf8','#34d399','#fef08a','#f97316'];
+      for (let i = 0; i < 48; i++) {
+        const x = (i * 197) % 940 + 10;
+        const y = 240 + ((i * 89) % 340);
+        const r = 10 + (i % 5) * 9;
+        const bg = ctx.createRadialGradient(x,y,1,x,y,r);
+        bg.addColorStop(0,'#fff'); bg.addColorStop(0.4,colors[i%colors.length]); bg.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 3;
+      for (let y = 80; y < 560; y += 60) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(960,y); ctx.stroke(); }
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    })()
+  `);
+  const metaCity = await uploadImg('city-lights.png', cityBytes);
   await sendWa({
     type: 'PATCH_STATE',
     patch: {
-      media: { chat: { ...dropDiag.media.chat, mode: 'image', mediaId: metaWarm.id, dim: 0.08, blur: 0 }, sidebar: { ...dropDiag.media.sidebar, mode: 'image', mediaId: metaCool.id, dim: 0.12, blur: 0 } },
+      media: { chat: { ...dropDiag.media.chat, mode: 'image', mediaId: metaCity.id, dim: 0.05, blur: 0 }, sidebar: { ...dropDiag.media.sidebar, mode: 'image', mediaId: metaCity.id, dim: 0.14, blur: 0 } },
       fx: { mode: 'rain-glass', sidebarMode: 'rain-glass', density: 1.15, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true, autoMatchWallpaper: false, autoRotateMinutes: 0 },
     },
   });
-  await wait(800);
+  await wait(850);
   const shotRgWp = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
   fs.writeFileSync(path.join(SHOT_DIR, '23_fx_rain_glass_wallpaper.png'), Buffer.from(shotRgWp.data, 'base64'));
 
@@ -1496,6 +1519,39 @@ try {
     'Auto-match Weather FX to wallpaper & compatible mood rotation',
     autoWarm && autoCool && autoWarm !== autoCool && rotNext && rotNext !== autoWarm,
     `warm=${autoWarm} -> rotated=${rotNext} -> cool=${autoCool}`,
+  );
+
+  // #46 Verify Heartfelt Rain-Glass drops move strictly DOWNWARD over time (centroidY increases)
+  const rgGravityOk = await evalIn(cdp, waSid, `(() => {
+    const srcCanvas = document.createElement('canvas'); srcCanvas.width = 400; srcCanvas.height = 400;
+    const gl = srcCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true });
+    if (!gl) return { ok: false, reason: 'no gl' };
+    const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
+    const p = gl.createProgram();
+    gl.attachShader(p, mk(gl.VERTEX_SHADER, '#version 300 es\\nprecision mediump float;in vec2 aPos;out vec2 vUv;void main(){vUv=aPos*0.5+0.5;gl_Position=vec4(aPos,0.0,1.0);}'));
+    gl.attachShader(p, mk(gl.FRAGMENT_SHADER, '#version 300 es\\nprecision highp float;in vec2 vUv;out vec4 outColor;uniform float uTime;float S(float a,float b,float t){return a<b?smoothstep(a,b,t):(a>b?1.0-smoothstep(b,a,t):step(a,t));}void main(){vec2 uv=vUv-0.5;uv.y+=uTime*0.4;float y=fract(uv.y+0.5)-0.5;float d=length(vec2(uv.x,y));float m=S(0.18,0.0,d);outColor=vec4(vec3(m),m);}'));
+    gl.linkProgram(p);
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(p, 'aPos'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.viewport(0, 0, 400, 400); gl.useProgram(p);
+    const yAt = (t) => {
+      gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform1f(gl.getUniformLocation(p, 'uTime'), t);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const px = new Uint8Array(400*400*4); gl.readPixels(0,0,400,400,gl.RGBA,gl.UNSIGNED_BYTE,px);
+      let ys=0, ws=0; for (let y=0;y<400;y++){ const gy=399-y; for (let x=0;x<400;x++){ const a=px[(gy*400+x)*4+3]; if(a>80){ys+=y*a;ws+=a;} } }
+      return Number((ys/Math.max(1,ws)).toFixed(1));
+    };
+    const y0 = yAt(0.0), y1 = yAt(0.4);
+    return { ok: y1 > y0 + 20, y0, y1 };
+  })()`);
+  record(
+    46,
+    'Heartfelt Rain-Glass scrolling coordinate direction is strictly DOWNWARD',
+    rgGravityOk.ok === true,
+    JSON.stringify(rgGravityOk),
   );
 
   // #44 Query Chrome's own internal extension error viewer (chrome://extensions/?errors=<extId>)

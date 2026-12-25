@@ -153,12 +153,12 @@ void main() {
 }
 `;
 
-// Real WebGL2 Rain-on-Glass Refraction Fragment Shader (Heartfelt-inspired):
-// Gravity moves drops DOWNWARD (uv.y = 0 top -> uv.y = 1 bottom).
-// Blurs the foggy window backdrop with a 9-tap kernel while keeping crystal-clear magnified
-// refraction SHARP inside each large water drop & its wiped vertical bead wake!
+// Authentic Heartfelt-inspired (Martijn Steinrucken / BigWIngs) WebGL2 Rain-on-Glass shader.
+// Uses standard y-up screen coords (vUv.y = 1 top, 0 bottom) so decreasing y = TRUE downward gravity.
+// Computes continuous scrolling meander drops + wiped trails + organic static beads, then derives
+// exact dome surface normals via finite differences for crystal-clear water refraction!
 const RAIN_GLASS_FRAG = `#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUv;
 out vec4 outColor;
 uniform float uTime;
@@ -168,8 +168,94 @@ uniform float uDensity;
 uniform sampler2D uBackdrop;
 uniform float uHasBackdrop;
 
-float h11(float n) { return fract(sin(n) * 43758.5453123); }
-float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+// Strictly-ascending GLSL ES 3.00 safe smoothstep (handles both a < b and a > b with zero driver UB!)
+float S(float a, float b, float t) {
+  if (a < b) return smoothstep(a, b, t);
+  if (a > b) return 1.0 - smoothstep(b, a, t);
+  return step(a, t);
+}
+
+vec3 N13(float p) {
+  vec3 p3 = fract(vec3(p) * vec3(0.1031, 0.11369, 0.13787));
+  p3 += dot(p3, p3.yzx + 19.19);
+  return fract(vec3((p3.x + p3.y) * p3.z, (p3.x + p3.z) * p3.y, (p3.y + p3.z) * p3.x));
+}
+
+float N(float t) {
+  return fract(sin(t * 12345.564) * 7658.76);
+}
+
+float Saw(float b, float t) {
+  return S(0.0, b, t) * S(1.0, b, t);
+}
+
+vec2 DropLayer2(vec2 uv, float t) {
+  vec2 UV = uv;
+  // Scrolling uv.y upward (+t) moves grid-anchored raindrops CONTINUOUSLY downward (-y) across the whole pane!
+  uv.y += t * 0.75;
+  vec2 a = vec2(6.0, 1.0);
+  vec2 grid = a * 2.0;
+  vec2 id = floor(uv * grid);
+
+  float colShift = N(id.x);
+  uv.y += colShift;
+
+  id = floor(uv * grid);
+  vec3 n = N13(id.x * 35.2 + id.y * 2376.1);
+  vec2 st = fract(uv * grid) - vec2(0.5, 0.0);
+
+  float x = n.x - 0.5;
+  float y = UV.y * 20.0;
+  float wiggle = sin(y + sin(y));
+  x += wiggle * (0.5 - abs(x)) * (n.z - 0.5);
+  x *= 0.7;
+  float ti = fract(t + n.z);
+  y = (Saw(0.85, ti) - 0.5) * 0.9 + 0.5;
+  vec2 p = vec2(x, y);
+
+  // Main gravity drop SDF
+  float d = length((st - p) * a.yx);
+  float mainDrop = S(0.4, 0.0, d);
+
+  // Smoothly narrowing wiped channel ABOVE the falling drop
+  float r = sqrt(S(1.0, y, st.y));
+  float cd = abs(st.x - x);
+  float trail = S(0.23 * r, 0.15 * r * r, cd);
+  float trailFront = S(-0.02, 0.02, st.y - y);
+  trail *= trailFront * r * r;
+
+  // Discrete rounded water droplets clinging inside the wiped wake
+  y = UV.y;
+  float trail2 = S(0.2 * r, 0.0, cd);
+  float droplets = max(0.0, (sin(y * (1.0 - y) * 120.0) - st.y)) * trail2 * trailFront * n.z;
+  y = fract(y * 10.0) + (st.y - 0.5);
+  float dd = length(st - vec2(x, y));
+  droplets = S(0.3, 0.0, dd);
+  float m = mainDrop + droplets * r * trailFront;
+
+  return vec2(m, trail);
+}
+
+float StaticDrops(vec2 uv, float t) {
+  uv *= 38.0;
+  vec2 id = floor(uv);
+  uv = fract(uv) - 0.5;
+  vec3 n = N13(id.x * 107.45 + id.y * 3543.654);
+  vec2 p = (n.xy - 0.5) * 0.7;
+  float d = length(uv - p);
+  float fade = Saw(0.025, fract(t + n.z));
+  float c = S(0.32, 0.0, d) * fract(n.z * 10.0) * fade;
+  return c;
+}
+
+vec2 Drops(vec2 uv, float t, float l0, float l1, float l2) {
+  float s = StaticDrops(uv, t) * l0;
+  vec2 m1 = DropLayer2(uv, t) * l1;
+  vec2 m2 = DropLayer2(uv * 1.85, t) * l2;
+  float c = s + m1.x + m2.x;
+  c = S(0.3, 1.0, c);
+  return vec2(c, max(m1.y * l0, m2.y * l1));
+}
 
 vec3 blurBackdrop(vec2 uv, float r) {
   vec2 texel = r / max(vec2(64.0), uRes);
@@ -185,100 +271,52 @@ vec3 blurBackdrop(vec2 uv, float r) {
   return sum;
 }
 
-vec4 dropLayer(vec2 uv, float t, float cols, float speed) {
-  float aspect = uRes.y / max(1.0, uRes.x);
-  // Keep droplet aspect & hero scale consistent on both wide #main and narrow #side
-  float effCols = max(2.8, cols * (uRes.x / 980.0));
-  vec2 st = uv * vec2(effCols, effCols * aspect * 0.56);
-  vec2 id = floor(st);
-  vec2 gv = fract(st) - 0.5;
-  float seed = h21(id);
-  float isActive = step(0.36, seed);
-
-  // Gravity: uv.y = 0 (top) -> 1 (bottom), so +t makes dropY travel DOWNWARD!
-  float ySpeed = speed * (0.55 + seed * 0.72);
-  float cycle = fract(t * ySpeed + seed * 6.283);
-  float dropY = cycle * 0.68 - 0.34;
-  float wobble = sin((cycle * 8.0 + seed * 19.0)) * 0.038;
-  float x = clamp((h11(seed * 91.7) - 0.5) * 0.28 + wobble, -0.24, 0.24);
-
-  vec2 d = gv - vec2(x, dropY);
-  // Gravity teardrop: heavier fuller bulge at bottom (d.y > 0), slightly tapered top (d.y < 0)
-  vec2 ds = vec2(d.x, d.y * (d.y > 0.0 ? 0.80 : 1.12));
-  float dist = length(ds);
-  float rad = 0.135 + h11(seed * 17.3) * 0.065;
-  float mainDrop = (1.0 - smoothstep(rad * 0.78, rad, dist)) * isActive;
-  float mainRim = smoothstep(rad * 0.62, rad * 0.90, dist) * (1.0 - smoothstep(rad * 0.90, rad * 1.03, dist)) * isActive;
-
-  // Clear wiped trail + circular trailing micro-beads sitting ABOVE the falling drop (gv.y < dropY)
-  float wakeRange = smoothstep(dropY - 0.36, dropY - 0.08, gv.y) * (1.0 - smoothstep(dropY - 0.05, dropY, gv.y));
-  float wakeChannel = (1.0 - smoothstep(0.015, rad * 0.52, abs(gv.x - x))) * wakeRange * isActive * (1.0 - mainDrop);
-  float beadY = fract((gv.y + 0.5) * 6.8) - 0.5;
-  float beadX = (gv.x - x) * 6.8;
-  float beadDist = length(vec2(beadX, beadY));
-  float beadCell = h21(id + vec2(floor((gv.y + 0.5) * 6.8) * 1.37, 2.13));
-  float bead = (1.0 - smoothstep(0.14, 0.34, beadDist)) * step(0.46, beadCell) * wakeRange * isActive * (1.0 - mainDrop);
-
-  // Spherical dome surface normal inside drop (0 at center, steep toward rim)
-  vec2 mainNorm = mainDrop * (ds / max(0.001, rad));
-  vec2 beadNorm = bead * (vec2(beadX, beadY) / 0.34) * 0.55;
-  return vec4(mainNorm + beadNorm, max(mainDrop, bead * 0.85), max(mainRim, wakeChannel * 0.45));
-}
-
 void main() {
-  vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
-  float t = uTime;
-  vec4 l1 = dropLayer(uv, t, 5.2 + uDensity * 1.4, 0.10);
-  vec4 l2 = dropLayer(uv + vec2(0.43, 0.27), t * 0.78, 8.0 + uDensity * 2.0, 0.065);
+  // Heartfelt aspect-normalized coordinates with y-up (+0.5 top -> -0.5 bottom)
+  vec2 uv = (vUv - 0.5) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
+  // Keep scale visually pleasing on narrow #side vs wide #main
+  uv *= mix(1.55, 1.0, smoothstep(0.4, 1.2, uRes.x / max(1.0, uRes.y)));
+  vec2 bgUv = vec2(vUv.x, 1.0 - vUv.y);
 
-  // Clear round resting condensation droplets scattered organically on the window
-  vec2 mistScale = vec2(max(10.0, uRes.x / 52.0), max(10.0, uRes.y / 52.0));
-  vec2 mistGrid = uv * mistScale;
-  vec2 mid = floor(mistGrid);
-  vec2 mgv = fract(mistGrid) - 0.5;
-  float ms = h21(mid);
-  vec2 mOff = (vec2(h21(mid + 3.1), h21(mid + 7.7)) - 0.5) * 0.46;
-  float mRad = 0.12 + h11(ms * 37.2) * 0.09;
-  vec2 md = mgv - mOff;
-  float mDist = length(md);
-  float clearMask = clamp(max(l1.z, l2.z), 0.0, 1.0);
-  float mDrop = (1.0 - smoothstep(mRad * 0.72, mRad, mDist)) * step(0.62, ms) * (1.0 - clearMask);
-  float mRim = smoothstep(mRad * 0.55, mRad * 0.88, mDist) * (1.0 - smoothstep(mRad * 0.88, mRad * 1.06, mDist)) * step(0.62, ms) * (1.0 - clearMask);
+  float T = uTime * 0.22;
+  float rainAmount = clamp(0.45 + uDensity * 0.32, 0.35, 1.0);
+  float staticDrops = S(-0.5, 1.0, rainAmount) * 2.0;
+  float layer1 = S(0.25, 0.75, rainAmount);
+  float layer2 = S(0.0, 0.5, rainAmount);
 
-  vec2 rawNormal = l1.xy + l2.xy * 0.75 + (md / max(0.001, mRad)) * mDrop * 0.7;
-  float dropMask = clamp(max(clearMask, mDrop), 0.0, 1.0);
-  float rimMask = clamp(max(max(l1.w, l2.w * 0.75), mRim * 0.7), 0.0, 1.0);
-  float trailClear = clamp(max(l1.w, l2.w) * (1.0 - dropMask), 0.0, 1.0);
-  float normMag = length(rawNormal);
+  vec2 c = Drops(uv, T, staticDrops, layer1, layer2);
+  // Exact water-surface normals via finite differences on the height field
+  vec2 e = vec2(0.0018, 0.0);
+  float cx = Drops(uv + e, T, staticDrops, layer1, layer2).x;
+  float cy = Drops(uv + e.yx, T, staticDrops, layer1, layer2).x;
+  vec2 n = vec2(cx - c.x, cy - c.x);
 
-  // Real water-lens lighting: round glossy upper-left highlight bead + soft curved lower caustic crescent (zero pie-slice wedges!)
-  float topGlint = (1.0 - smoothstep(0.06, 0.34, length(rawNormal - vec2(-0.30, -0.36)))) * dropMask;
-  float botCaustic = (1.0 - smoothstep(0.10, 0.72, length(rawNormal - vec2(0.08, 0.54)))) * smoothstep(0.38, 0.92, normMag) * dropMask;
-  float outerBorder = smoothstep(0.68, 0.96, normMag) * dropMask;
+  float focus = mix(6.5, 0.0, c.y);
+  float dropMask = S(0.05, 0.45, c.x);
+  float nMag = length(n);
+
+  // Subtle physical glass lighting: sky rim from top-left + bottom refraction glow + delicate dark edge
+  vec2 nDir = n / max(0.0001, nMag);
+  float rim = S(0.04, 0.22, nMag);
+  float spec = pow(max(0.0, dot(nDir, normalize(vec2(-0.5, 0.85)))), 8.0) * rim;
+  float bounce = pow(max(0.0, dot(nDir, normalize(vec2(0.2, -0.95)))), 4.0) * rim;
 
   if (uHasBackdrop > 0.5) {
-    // Steamy window blur outside drops; RAZOR-SHARP inverted refraction inside drops & clear wiped trail!
-    vec3 foggyBg = blurBackdrop(uv, 6.5) * 0.92 + mix(vec3(0.09, 0.13, 0.18), uAccent * 0.12, 0.35);
-    vec2 refrUv = clamp(uv - rawNormal * 0.095, vec2(0.002), vec2(0.998));
-    vec3 sharpDrop = texture(uBackdrop, refrUv).rgb;
-    vec3 clearTrail = texture(uBackdrop, uv).rgb;
-
-    vec3 dropCol = sharpDrop * (1.02 - outerBorder * 0.24)
-                 + mix(vec3(0.82, 0.94, 1.0), uAccent, 0.14) * botCaustic * 0.42
-                 + vec3(1.0) * topGlint * 0.95;
-
-    vec3 outRgb = mix(foggyBg, clearTrail, trailClear * 0.72);
-    outRgb = mix(outRgb, dropCol, dropMask);
-    float a = clamp(0.38 + dropMask * 0.58 + rimMask * 0.16, 0.0, 0.96);
-    outColor = vec4(outRgb * a, a);
+    // Foggy condensation blur on window outside drops; RAZOR-SHARP refracted wallpaper inside drops & clear trail!
+    vec3 foggy = blurBackdrop(bgUv, focus) * 0.92;
+    vec2 refrUv = clamp(bgUv + vec2(n.x, -n.y) * 0.45, vec2(0.002), vec2(0.998));
+    vec3 sharp = texture(uBackdrop, refrUv).rgb;
+    vec3 col = mix(foggy, sharp, max(dropMask, c.y * 0.82));
+    col += mix(vec3(0.84, 0.94, 1.0), uAccent, 0.14) * (bounce * 0.35 + spec * 0.85);
+    col *= 1.0 - S(0.18, 0.42, nMag) * 0.18;
+    float a = clamp(0.45 + dropMask * 0.52 + rim * 0.25 + c.y * 0.18, 0.0, 0.96);
+    outColor = vec4(col * a, a);
   } else {
-    // No wallpaper loaded: crystal-clear dark-glass water droplets over blurred chat surface
-    vec3 glassRim = mix(vec3(0.76, 0.90, 1.0), uAccent, 0.16);
-    vec3 dropCol = vec3(0.02, 0.04, 0.07) * dropMask * 0.35
-                 + glassRim * (outerBorder * 0.38 + botCaustic * 0.55 + rimMask * 0.18)
-                 + vec3(0.98, 1.0, 1.0) * topGlint * 1.15;
-    float a = clamp(dropMask * 0.26 + outerBorder * 0.36 + botCaustic * 0.44 + topGlint * 0.85 + rimMask * 0.10, 0.0, 0.88);
-    outColor = vec4(dropCol * a, a);
+    // Dark windowpane over blurred chat stage: crisp glossy translucent raindrops & subtle wiped trails
+    vec3 glassTint = mix(vec3(0.76, 0.90, 1.0), uAccent, 0.14);
+    vec3 col = glassTint * (bounce * 0.52 + rim * 0.28 + c.y * 0.10) + vec3(0.96, 0.99, 1.0) * spec * 1.15;
+    float a = clamp(rim * 0.48 + spec * 0.72 + bounce * 0.35 + c.y * 0.08 + dropMask * 0.06, 0.0, 0.86);
+    outColor = vec4(col * a, a);
   }
 }
 `;
