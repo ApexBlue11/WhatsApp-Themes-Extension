@@ -992,6 +992,12 @@
     const el = document.getElementById("statusBar");
     if (el) el.textContent = msg;
   }
+  function escHtml(s) {
+    return s.replace(
+      /[&<>"']/g,
+      (ch) => ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&#39;"
+    );
+  }
   async function getWaTab() {
     try {
       const tabs = await chrome.tabs.query({ url: "https://web.whatsapp.com/*" });
@@ -1404,7 +1410,7 @@
       for (const m of list.slice(0, 20)) {
         const row = document.createElement("div");
         row.className = "media-item";
-        row.innerHTML = `<span>${m.kind === "video" ? "\u{1F3AC}" : "\u{1F5BC}"} ${m.name} (${formatBytes(m.size)} \xB7 ${m.storage.toUpperCase()})</span>`;
+        row.innerHTML = `<span>${m.kind === "video" ? "\u{1F3AC}" : "\u{1F5BC}"} ${escHtml(m.name)} (${formatBytes(m.size)} \xB7 ${m.storage.toUpperCase()})</span>`;
         const del = document.createElement("button");
         del.className = "btn-danger";
         del.style.padding = "2px 6px";
@@ -1719,8 +1725,8 @@
     for (const r of state.rules) {
       const item = document.createElement("div");
       item.className = "rule-item";
-      item.innerHTML = `<div class="row"><strong>${r.name}</strong><span class="muted">${r.matchType}${r.pattern ? `: ${r.pattern}` : ""}</span></div>
-      <div class="muted">FX: ${r.fxMode || "inherit"} \xB7 Priority: ${r.priority}</div>`;
+      item.innerHTML = `<div class="row"><strong>${escHtml(r.name)}</strong><span class="muted">${escHtml(r.matchType)}${r.pattern ? `: ${escHtml(r.pattern)}` : ""}</span></div>
+      <div class="muted">FX: ${escHtml(r.fxMode || "inherit")} \xB7 Priority: ${r.priority}</div>`;
       const del = document.createElement("button");
       del.className = "btn-danger";
       del.textContent = "Remove";
@@ -1833,8 +1839,8 @@
       previewHost.className = "rule-item";
       previewHost.innerHTML = `
       <div class="row">
-        <strong>${name}</strong>
-        <span style="display:flex;gap:3px;">${preview.map((c) => `<i style="width:14px;height:14px;border-radius:4px;background:${c};border:1px solid #fff3"></i>`).join("")}</span>
+        <strong>${escHtml(name)}</strong>
+        <span style="display:flex;gap:3px;">${preview.map((c) => `<i style="width:14px;height:14px;border-radius:4px;background:${escHtml(c)};border:1px solid #fff3"></i>`).join("")}</span>
       </div>
       <div class="muted">${mediaCount} embedded media asset(s) restored to vault</div>`;
     };

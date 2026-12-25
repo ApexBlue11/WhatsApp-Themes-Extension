@@ -603,6 +603,9 @@
       this.mode = settings.mode;
       const ctx = this.ensureContext();
       if (!ctx || !this.masterGain) return;
+      if (tabVisible2 && ctx.state === "suspended") {
+        void ctx.resume().catch(() => void 0);
+      }
       if (modeChanged || !this.activeSource) {
         this.stopNodes();
         const source = ctx.createBufferSource();
@@ -4539,11 +4542,14 @@ ${schemaVars}
     background-color: transparent !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting) when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & pseudo-layers) when theming */
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
   #main [data-testid="chat-background"],
+  #main div[style*="chat-background"],
   #main [data-testid="conversation-panel-body"] > div[style*="background-image"],
+  #main [data-testid="conversation-panel-body"] > div > div[style*="background-image"],
+  #main [data-testid="conversation-panel-messages"] > div[style*="background-image"],
   #main .copyable-area > div[style*="background-image"],
   #main > div[style*="background-image"] {
     opacity: 0 !important;
@@ -6360,7 +6366,8 @@ ${schemaVars}
       const vis = isVisible();
       media.setVisibility(vis);
       fxEngine.setVisibility(vis);
-      ambientAudio.apply(store.getState().audio, vis);
+      const st = store.getState();
+      ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: "off" }, vis);
     };
     document.addEventListener("visibilitychange", syncVis);
     window.addEventListener("focus", syncVis);
@@ -6449,8 +6456,12 @@ ${schemaVars}
     });
     obs.observe(document.documentElement, { childList: true, subtree: true });
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes[STORAGE_KEYS.STATE]?.newValue) {
-        store.applyExternalState(changes[STORAGE_KEYS.STATE].newValue, "all", false);
+      const incoming = changes[STORAGE_KEYS.STATE]?.newValue;
+      if (area === "local" && incoming) {
+        if (typeof incoming.updatedAt === "number" && incoming.updatedAt === store.getState().updatedAt) {
+          return;
+        }
+        store.applyExternalState(incoming, "all", false);
       }
     });
   }
@@ -6576,7 +6587,8 @@ ${schemaVars}
       const vis = isVisible();
       media.setVisibility(vis);
       fxEngine.setVisibility(vis);
-      ambientAudio.apply(store.getState().audio, vis);
+      const stNow = store.getState();
+      ambientAudio.apply(stNow.enabled ? stNow.audio : { ...stNow.audio, mode: "off" }, vis);
       return { ok: true, visible: vis };
     }
     if (type === "TRIGGER_BURST") {

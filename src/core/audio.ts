@@ -81,6 +81,9 @@ export class AmbientAudioEngine {
 
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
+    if (tabVisible && ctx.state === 'suspended') {
+      void ctx.resume().catch(() => undefined);
+    }
 
     if (modeChanged || !this.activeSource) {
       this.stopNodes();

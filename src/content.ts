@@ -293,7 +293,8 @@ function bindPageEvents(): void {
     const vis = isVisible();
     media.setVisibility(vis);
     fxEngine.setVisibility(vis);
-    ambientAudio.apply(store.getState().audio, vis);
+    const st = store.getState();
+    ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: 'off' }, vis);
   };
   document.addEventListener('visibilitychange', syncVis);
   window.addEventListener('focus', syncVis);
@@ -392,10 +393,14 @@ function bindPageEvents(): void {
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });
 
-  // Bidirectional sync via chrome.storage.onChanged (Side Panel / Popup -> WA Web tab)
+  // Bidirectional sync via chrome.storage.onChanged (skip redundant self-echoes!)
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[STORAGE_KEYS.STATE]?.newValue) {
-      store.applyExternalState(changes[STORAGE_KEYS.STATE].newValue, 'all', false);
+    const incoming = changes[STORAGE_KEYS.STATE]?.newValue as Partial<StudioState> | undefined;
+    if (area === 'local' && incoming) {
+      if (typeof incoming.updatedAt === 'number' && incoming.updatedAt === store.getState().updatedAt) {
+        return;
+      }
+      store.applyExternalState(incoming, 'all', false);
     }
   });
 }
@@ -536,7 +541,8 @@ async function handleRuntimeMessage(msg: Record<string, unknown>): Promise<unkno
     const vis = isVisible();
     media.setVisibility(vis);
     fxEngine.setVisibility(vis);
-    ambientAudio.apply(store.getState().audio, vis);
+    const stNow = store.getState();
+    ambientAudio.apply(stNow.enabled ? stNow.audio : { ...stNow.audio, mode: 'off' }, vis);
     return { ok: true, visible: vis };
   }
 

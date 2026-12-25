@@ -328,11 +328,14 @@ ${schemaVars}
     background-color: transparent !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting) when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & pseudo-layers) when theming */
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
   #main [data-testid="chat-background"],
+  #main div[style*="chat-background"],
   #main [data-testid="conversation-panel-body"] > div[style*="background-image"],
+  #main [data-testid="conversation-panel-body"] > div > div[style*="background-image"],
+  #main [data-testid="conversation-panel-messages"] > div[style*="background-image"],
   #main .copyable-area > div[style*="background-image"],
   #main > div[style*="background-image"] {
     opacity: 0 !important;
