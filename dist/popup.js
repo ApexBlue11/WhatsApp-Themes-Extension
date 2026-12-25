@@ -918,8 +918,10 @@
   }
   async function persistAndSync() {
     state.updatedAt = Date.now();
-    await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
-    await sendToWa({ type: "SET_STATE", state, scope: "all" });
+    const ack = await sendToWa({ type: "SET_STATE", state, scope: "all", recordHistory: true });
+    if (!ack?.ok) {
+      await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
+    }
     render();
   }
   function render() {

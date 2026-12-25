@@ -92,7 +92,7 @@ void main() {
   col += vec3(0.92, 0.97, 1.0) * dotStar * 0.80;
 
   float alpha = clamp((curtain1 * filaments1 * 0.58 + curtain2 * filaments2 * 0.44 + dotStar * 0.55) * min(1.3, 0.72 + uDensity * 0.32), 0.0, 0.78);
-  outColor = vec4(col, alpha);
+  outColor = vec4(col * alpha, alpha);
 }
 `;
   var RAIN_GLASS_FRAG = `#version 300 es
@@ -153,11 +153,13 @@ void main() {
     // Subtle specular highlight rim on each lens drop
     float rim = smoothstep(0.18, 0.52, length(offset * 18.0)) * 0.35;
     vec3 col = refrCol * (0.94 + rim * 0.25) + mix(vec3(0.85, 0.94, 1.0), uAccent, 0.25) * rim * 0.45;
-    outColor = vec4(col, dropAlpha * 0.82);
+    float a = dropAlpha * 0.82;
+    outColor = vec4(col * a, a);
   } else {
     float rim = smoothstep(0.05, 0.38, length(offset * 16.0));
     vec3 col = mix(vec3(0.75, 0.88, 1.0), uAccent, 0.18) * (0.55 + rim * 0.45);
-    outColor = vec4(col, dropAlpha * 0.48);
+    float a = dropAlpha * 0.48;
+    outColor = vec4(col * a, a);
   }
 }
 `;
@@ -285,7 +287,7 @@ void main() {
       try {
         const gl = this.canvas.getContext("webgl2", {
           alpha: true,
-          premultipliedAlpha: false,
+          premultipliedAlpha: true,
           antialias: false,
           powerPreference: "low-power"
         });
@@ -514,7 +516,7 @@ void main() {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(glProg);
         gl.bindVertexArray(this.glVao);
         const [ar, ag, ab] = hexToRgb01(this.config.accentHex);

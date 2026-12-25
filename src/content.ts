@@ -26,7 +26,7 @@ let lastChatId = '';
 let tabVisible = document.visibilityState === 'visible' && document.hasFocus();
 let forcedHidden: boolean | null = null;
 let sheenRaf = 0;
-let pendingPointer = { x: 0.5, y: 0.5 };
+let pendingPointer = { x: 0.5, y: 0.5, clientX: 0, clientY: 0, target: null as Element | null };
 let lastRenderReport: ReturnType<typeof selectors.probe> | null = null;
 
 function isVisible(): boolean {
@@ -203,34 +203,40 @@ function buildCommands(): CommandItem[] {
 }
 
 function renderAll(_scope: DiffScope = 'all'): void {
-  const st = store.getState();
-  selectors.setOverrides(st.selectorOverrides);
-  currentChat = resolveChatIdentityFromMain();
-  const effective = store.resolveEffective(currentChat);
+  try {
+    const st = store.getState();
+    selectors.setOverrides(st.selectorOverrides);
+    const { emptyStage } = selectors.tagStructuralRegions();
+    currentChat = resolveChatIdentityFromMain();
+    const effective = store.resolveEffective(currentChat);
 
-  themeCompiler.apply(st, effective);
+    themeCompiler.apply(st, effective);
 
-  const mainEl = selectors.query('main') as HTMLElement | null;
-  const sideEl = selectors.query('sidebar') as HTMLElement | null;
-  const vis = isVisible();
+    const mainEl = selectors.query('main') as HTMLElement | null;
+    const stageEl = mainEl || (emptyStage as HTMLElement | null);
+    const sideEl = selectors.query('sidebar') as HTMLElement | null;
+    const vis = isVisible();
 
-  media.chat.applyConfig(mainEl, effective.chatMedia, st.enabled, vis);
-  media.sidebar.applyConfig(sideEl, effective.sidebarMedia, st.enabled, vis);
+    media.chat.applyConfig(stageEl, effective.chatMedia, st.enabled, vis);
+    media.sidebar.applyConfig(sideEl, effective.sidebarMedia, st.enabled, vis);
 
-  const chamPal = store.getChameleonPalette();
-  const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
-  const fxSecondary = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.secondary : '#6366f1';
-  fxEngine.apply(mainEl, sideEl, effective.chatFx, effective.sidebarFx, st.fx, fxAccent, fxSecondary, st.enabled, vis);
-  ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: 'off' }, vis);
+    const chamPal = store.getChameleonPalette();
+    const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
+    const fxSecondary = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.secondary : '#6366f1';
+    fxEngine.apply(stageEl, sideEl, effective.chatFx, effective.sidebarFx, st.fx, fxAccent, fxSecondary, st.enabled, vis);
+    ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: 'off' }, vis);
 
-  if (currentChat.id && currentChat.id !== lastChatId) {
-    lastChatId = currentChat.id;
-    if (st.enabled && st.fx.chatEnterAnim) themeCompiler.triggerChatEnter();
+    if (currentChat.id && currentChat.id !== lastChatId) {
+      lastChatId = currentChat.id;
+      if (st.enabled && st.fx.chatEnterAnim) themeCompiler.triggerChatEnter();
+    }
+
+    // Selector confidence check (show Safe Mode notice only if active critical DOM disappears)
+    lastRenderReport = selectors.probe();
+    overlay.syncSafeModeBanner(lastRenderReport);
+  } catch (err) {
+    console.warn('[WA Studio] renderAll error:', err);
   }
-
-  // Selector confidence check (show Safe Mode notice if critical DOM disappears)
-  lastRenderReport = selectors.probe();
-  overlay.syncSafeModeBanner(lastRenderReport);
 }
 
 async function runStartupOrphanSweep(): Promise<void> {
@@ -251,12 +257,29 @@ function bindPageEvents(): void {
   document.addEventListener('pointermove', (e) => {
     const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
     const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
-    pendingPointer = { x: (e.clientX / Math.max(1, window.innerWidth)) * 100, y: (e.clientY / Math.max(1, window.innerHeight)) * 100 };
+    pendingPointer = {
+      x: (e.clientX / Math.max(1, window.innerWidth)) * 100,
+      y: (e.clientY / Math.max(1, window.innerHeight)) * 100,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      target: e.target instanceof Element ? e.target : null,
+    };
     if (!sheenRaf) {
       sheenRaf = requestAnimationFrame(() => {
         sheenRaf = 0;
         const st = store.getState();
         themeCompiler.updateSheenCoords(pendingPointer.x, pendingPointer.y);
+        // Track cursor position relative ONLY to the currently hovered chat card (prevents global fog blob!)
+        const card = pendingPointer.target?.closest(
+          '#pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row',
+        ) as HTMLElement | null;
+        if (card) {
+          const r = card.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            card.style.setProperty('--wa-studio-card-x', `${(((pendingPointer.clientX - r.left) / r.width) * 100).toFixed(1)}%`);
+            card.style.setProperty('--wa-studio-card-y', `${(((pendingPointer.clientY - r.top) / r.height) * 100).toFixed(1)}%`);
+          }
+        }
         if (st.enabled && st.tokens.parallaxStrength > 0) {
           media.setParallax(nx, ny, st.tokens.parallaxStrength);
         }
@@ -416,7 +439,8 @@ async function handleRuntimeMessage(msg: Record<string, unknown>): Promise<unkno
   }
 
   if (type === 'SET_STATE') {
-    store.applyExternalState(msg.state, (msg.scope as DiffScope) || 'all', true);
+    const rec = msg.recordHistory !== false;
+    store.applyExternalState(msg.state, (msg.scope as DiffScope) || 'all', rec);
     await store.flushPersist();
     return { ok: true };
   }
@@ -609,11 +633,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 async function boot(): Promise<void> {
-  await store.init();
-  store.subscribe((_st, scope) => renderAll(scope));
-  bindPageEvents();
-  renderAll('all');
-  void runStartupOrphanSweep();
+  try {
+    await store.init();
+    store.subscribe((_st, scope) => renderAll(scope));
+    bindPageEvents();
+    renderAll('all');
+    // Re-tag after deferred WhatsApp Web hydration settles
+    setTimeout(() => renderAll('all'), 800);
+    setTimeout(() => renderAll('all'), 2200);
+    void runStartupOrphanSweep();
+  } catch (err) {
+    console.warn('[WA Studio] boot error:', err);
+  }
 }
 
 void boot();

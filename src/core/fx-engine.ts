@@ -101,7 +101,8 @@ class FxSurfaceHost {
     canvas.className = `wa-studio-fx-canvas wa-studio-fx-${this.surface}`;
     canvas.dataset.waStudioFx = this.surface;
     canvas.dataset.fxMode = this.currentConfig.mode;
-    target.insertBefore(canvas, target.firstChild ? target.firstChild.nextSibling : null);
+    // Always insert first and sit at z-index: -1 inside isolation: isolate host so FX never cover WA UI!
+    target.insertBefore(canvas, target.firstChild);
     this.canvas = canvas;
 
     if (typeof ResizeObserver !== 'undefined') {

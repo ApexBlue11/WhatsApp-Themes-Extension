@@ -100,7 +100,7 @@ ${schemaVars}
   }
 
   /* Local WDS surface token overrides (never stomp global native modals/dialogs) */
-  #app, #side, #main, #pane-side {
+  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"] {
     --background-default: transparent !important;
     --background-default-hover: rgba(255, 255, 255, 0.06) !important;
     --panel-background: transparent !important;
@@ -111,8 +111,16 @@ ${schemaVars}
     --rich-text-panel-background: transparent !important;
     --chat-background: transparent !important;
     --WDS-surface-default: transparent !important;
+    --WDS-surface-default-alt: transparent !important;
     --WDS-surface-elevated-default: rgba(255, 255, 255, 0.05) !important;
     --WDS-surface-emphasized: rgba(255, 255, 255, 0.06) !important;
+    --WDS-background-default: transparent !important;
+    --WDS-background-wash-plain: transparent !important;
+    --WDS-background-wash-inset: transparent !important;
+    --navbar-background: transparent !important;
+    --intro-background: transparent !important;
+    --startup-background: transparent !important;
+    --conversation-panel-border: transparent !important;
     --WDS-persistent-activity-indicator: ${t.accent} !important;
     --incoming-background: ${msgInBg} !important;
     --outgoing-background: ${msgOutBg} !important;
@@ -123,13 +131,15 @@ ${schemaVars}
     font-family: var(--wa-studio-font);
   }
 
-  html, body, #app, #app > div, #app .two {
+  html, body, #app {
     background: #060910 !important;
   }
 
-  /* Left Navigation Rail — translucent glass, zero opaque slab */
+  /* Left Navigation Rail — translucent glass, zero opaque slab (works with structural tag + legacy selectors) */
+  [data-wa-studio-nav="1"],
   header[data-testid="chatlist-header-rail"],
   [data-testid="navbar-rail"],
+  [data-testid="chatlist-nav"],
   #app nav,
   [data-wa-role="nav-rail"] {
     background: ${navBg} !important;
@@ -139,15 +149,14 @@ ${schemaVars}
     border-right: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    position: relative !important;
-    z-index: 6 !important;
     transition: background-color 320ms ease, backdrop-filter 320ms ease;
   }
 
-  /* Sidebar Container & Header */
+  /* Sidebar Container — NEVER force position/overflow overrides on inner WA children!
+     isolation: isolate puts media (z:-2) and FX (z:-1) strictly behind EVERY child element. */
   #side, [data-testid="chatlist-panel"] {
     position: relative !important;
-    overflow: hidden !important;
+    isolation: isolate;
     background: ${sidebarBg} !important;
     background-color: ${sidebarBg} !important;
     backdrop-filter: ${sidebarBackdrop} !important;
@@ -158,14 +167,11 @@ ${schemaVars}
                 opacity 220ms ease,
                 transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
                 background-color 320ms ease;
-    ${hasSideMedia ? 'isolation: isolate;' : ''}
   }
 
   #side > header,
   [data-testid="chatlist-header"],
   #side header {
-    position: relative !important;
-    z-index: 4 !important;
     background: ${headerBg} !important;
     background-color: ${headerBg} !important;
     backdrop-filter: ${headerBackdrop} !important;
@@ -176,27 +182,53 @@ ${schemaVars}
     transition: background-color 320ms ease;
   }
 
-  #pane-side, [data-testid="chat-list"], #side > div {
-    position: relative !important;
-    z-index: 3 !important;
-    background: transparent !important;
+  /* Keep inner chat list & search wrappers transparent WITHOUT altering position/height/z-index! */
+  #pane-side, [data-testid="chat-list"], #side > div:not(.wa-studio-media-layer) {
     background-color: transparent !important;
   }
 
-  /* Floating Sidebar Chat Cards — single clean border + cursor-follow specular sheen */
-  #pane-side [data-testid="cell-frame-container"],
-  #pane-side [role="listitem"],
-  #pane-side [role="row"],
-  #pane-side .chat-row {
+  /* Empty welcome home stage (when no chat is open) — blends seamlessly instead of flat #161717 */
+  [data-wa-studio-empty="1"] {
     position: relative !important;
-    margin: 4px 8px !important;
+    isolation: isolate;
+    overflow: hidden !important;
+    background: ${hasChatMedia ? 'transparent' : hexToRgba(t.incomingBg, 0.25)} !important;
+    background-color: ${hasChatMedia ? 'transparent' : hexToRgba(t.incomingBg, 0.25)} !important;
+  }
+  [data-wa-studio-empty="1"] > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas) {
+    background-color: transparent !important;
+  }
+
+  /* Virtual-list safe wrappers: NEVER force position/height overrides on [role="listitem"] or [role="row"]!
+     Keep outer wrappers completely transparent and borderless so nested DOMs NEVER double-border or create row gaps. */
+  #pane-side [role="listitem"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="row"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="listitem"]:has([role="row"]),
+  #pane-side [aria-selected="true"]:has([data-testid="cell-frame-container"]),
+  #pane-side [aria-selected="true"]:has([role="row"]) {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+  }
+
+  /* Add gentle horizontal/vertical breathing room on virtualized outer row without breaking translateY() */
+  #pane-side [role="listitem"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="row"]:has([data-testid="cell-frame-container"]):not([role="listitem"] [role="row"]) {
+    padding: 3px 8px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Single leaf Floating Sidebar Chat Card — ONE clean border, ZERO fogged sheen when idle */
+  #pane-side [data-testid="cell-frame-container"],
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])),
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="listitem"])),
+  #pane-side .chat-row:not(:has([data-testid="cell-frame-container"])) {
+    box-sizing: border-box !important;
     border-radius: var(--wa-studio-card-radius) !important;
     background-color: ${cardBg} !important;
-    background-image: radial-gradient(
-      260px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
-      rgba(255, 255, 255, var(--wa-studio-sheen-alpha)),
-      transparent 70%
-    ) !important;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 55%) !important;
     border: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
@@ -205,11 +237,28 @@ ${schemaVars}
                 border-color 220ms ease;
   }
 
-  /* Single-border cleanup: kill nested inner borders/shadows/outlines */
+  /* Margins only when card is NOT already padded by a virtualized outer row wrapper */
+  #pane-side > [data-testid="cell-frame-container"],
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])),
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])):not([role="listitem"] [role="row"]),
+  #pane-side > .chat-row {
+    margin: 3px 8px !important;
+    width: calc(100% - 16px) !important;
+  }
+
+  /* Nested cell-frame-container inside a padded virtual row fills the padded slot cleanly */
+  #pane-side [role="listitem"] [data-testid="cell-frame-container"],
+  #pane-side [role="row"] [data-testid="cell-frame-container"] {
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  /* Single-border cleanup: kill nested inner borders/shadows/outlines/backgrounds */
   #pane-side [data-testid="cell-frame-container"] > div,
   #pane-side [data-testid="cell-frame-container"] > div > div,
-  #pane-side [role="listitem"] > div,
-  #pane-side [role="row"] > div,
+  #pane-side [role="gridcell"],
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])) > div,
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])) > div,
   #pane-side .chat-row > div {
     background: transparent !important;
     border: 0 none transparent !important;
@@ -218,16 +267,23 @@ ${schemaVars}
   }
 
   #pane-side [data-testid="cell-frame-container"]:hover,
-  #pane-side [role="listitem"]:hover,
-  #pane-side [role="row"]:hover,
-  #pane-side .chat-row:hover {
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])):hover,
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="listitem"])):hover,
+  #pane-side .chat-row:not(:has([data-testid="cell-frame-container"])):hover {
     border-color: ${accentGlow} !important;
+    background-image: radial-gradient(
+      200px circle at var(--wa-studio-card-x, 50%) var(--wa-studio-card-y, 50%),
+      rgba(255, 255, 255, ${(t.specularSheen * 0.65).toFixed(3)}),
+      transparent 68%
+    ), linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 55%) !important;
     transform: translateX(2px);
   }
 
-  #pane-side [aria-selected="true"],
-  #pane-side .selected,
-  #pane-side [data-active="true"] {
+  #pane-side [aria-selected="true"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])),
+  #pane-side [aria-selected="true"] [data-testid="cell-frame-container"],
+  #pane-side .selected:not(:has([data-testid="cell-frame-container"])),
+  #pane-side .selected [data-testid="cell-frame-container"],
+  #pane-side [data-active="true"]:not(:has([data-testid="cell-frame-container"])) {
     border-color: ${t.accent} !important;
     background-color: ${hexToRgba(t.accent, 0.16)} !important;
     box-shadow: 0 0 0 1px ${hexToRgba(t.accent, 0.18)}, 0 6px 18px rgba(0, 0, 0, 0.18) !important;
@@ -241,11 +297,10 @@ ${schemaVars}
     isolation: isolate;
   }
 
+  /* Keep #side header & #main header crisp and non-wrapping without disturbing child layout */
   #main > header,
   [data-testid="conversation-header"],
   #main header {
-    position: relative !important;
-    z-index: 6 !important;
     background: ${headerBg} !important;
     background-color: ${headerBg} !important;
     backdrop-filter: ${headerBackdrop} !important;
@@ -256,19 +311,21 @@ ${schemaVars}
     transition: background-color 320ms ease;
   }
 
+  #main > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header):not(footer),
+  #main [data-testid="conversation-panel-body"],
   #main [data-testid="conversation-panel-messages"],
   #main .copyable-area,
   #main [data-scroll-area="messages"] {
-    position: relative !important;
-    z-index: 3 !important;
-    background: transparent !important;
     background-color: transparent !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting) when theming */
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
-  #main .copyable-area > div[style*="background-image"] {
+  #main [data-testid="chat-background"],
+  #main [data-testid="conversation-panel-body"] > div[style*="background-image"],
+  #main .copyable-area > div[style*="background-image"],
+  #main > div[style*="background-image"] {
     opacity: 0 !important;
     background-image: none !important;
   }
@@ -286,11 +343,7 @@ ${schemaVars}
   #main .message-in > div,
   #main [data-msg-dir="in"] > div {
     background-color: ${msgInBg} !important;
-    background-image: radial-gradient(
-      240px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
-      rgba(255, 255, 255, ${(t.specularSheen * 0.7).toFixed(3)}),
-      transparent 72%
-    ) !important;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.055), transparent 48%) !important;
     color: ${t.incomingText} !important;
     border-radius: var(--wa-studio-bubble-radius) !important;
     border: 1px solid ${glassBorder} !important;
@@ -308,11 +361,7 @@ ${schemaVars}
   #main .message-out > div,
   #main [data-msg-dir="out"] > div {
     background-color: ${msgOutBg} !important;
-    background-image: radial-gradient(
-      240px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
-      rgba(255, 255, 255, ${(t.specularSheen * 0.85).toFixed(3)}),
-      transparent 72%
-    ) !important;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent 48%) !important;
     color: ${t.outgoingText} !important;
     border-radius: var(--wa-studio-bubble-radius) !important;
     border: 1px solid ${hexToRgba(t.accent, Math.min(0.45, t.glassBorderAlpha + 0.12))} !important;
@@ -354,6 +403,7 @@ ${schemaVars}
   #main > footer,
   [data-testid="compose-box"],
   #main footer {
+    box-sizing: border-box !important;
     position: relative !important;
     z-index: 6 !important;
     background: transparent !important;
@@ -364,8 +414,8 @@ ${schemaVars}
     padding: 8px 14px 12px !important;
   }
 
-  #main footer > div,
-  #main footer .copyable-area {
+  #main footer > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) {
+    box-sizing: border-box !important;
     background: ${composeBg} !important;
     background-color: ${composeBg} !important;
     backdrop-filter: ${composeBackdrop} !important;
@@ -415,11 +465,11 @@ ${schemaVars}
     box-shadow: 0 0 12px ${accentGlow} !important;
   }` : ''}
 
-  /* Media Compositor Layers */
+  /* Media Compositor Layers — ALWAYS behind FX (z:-1) and ALL WA UI (z:auto/0+) inside isolation: isolate */
   .wa-studio-media-layer {
     position: absolute;
     inset: 0;
-    z-index: 0;
+    z-index: -2;
     pointer-events: none;
     overflow: hidden;
   }
@@ -460,13 +510,13 @@ ${schemaVars}
     pointer-events: none;
   }
 
-  /* FX Canvas Layer */
+  /* FX Canvas Layer — strictly behind ALL WA UI (z:-1) inside isolation: isolate */
   .wa-studio-fx-canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    z-index: 2;
+    z-index: -1;
     pointer-events: none;
   }
 

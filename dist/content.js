@@ -1261,7 +1261,7 @@ void main() {
   col += vec3(0.92, 0.97, 1.0) * dotStar * 0.80;
 
   float alpha = clamp((curtain1 * filaments1 * 0.58 + curtain2 * filaments2 * 0.44 + dotStar * 0.55) * min(1.3, 0.72 + uDensity * 0.32), 0.0, 0.78);
-  outColor = vec4(col, alpha);
+  outColor = vec4(col * alpha, alpha);
 }
 `;
   var RAIN_GLASS_FRAG = `#version 300 es
@@ -1322,11 +1322,13 @@ void main() {
     // Subtle specular highlight rim on each lens drop
     float rim = smoothstep(0.18, 0.52, length(offset * 18.0)) * 0.35;
     vec3 col = refrCol * (0.94 + rim * 0.25) + mix(vec3(0.85, 0.94, 1.0), uAccent, 0.25) * rim * 0.45;
-    outColor = vec4(col, dropAlpha * 0.82);
+    float a = dropAlpha * 0.82;
+    outColor = vec4(col * a, a);
   } else {
     float rim = smoothstep(0.05, 0.38, length(offset * 16.0));
     vec3 col = mix(vec3(0.75, 0.88, 1.0), uAccent, 0.18) * (0.55 + rim * 0.45);
-    outColor = vec4(col, dropAlpha * 0.48);
+    float a = dropAlpha * 0.48;
+    outColor = vec4(col * a, a);
   }
 }
 `;
@@ -1454,7 +1456,7 @@ void main() {
       try {
         const gl = this.canvas.getContext("webgl2", {
           alpha: true,
-          premultipliedAlpha: false,
+          premultipliedAlpha: true,
           antialias: false,
           powerPreference: "low-power"
         });
@@ -1683,7 +1685,7 @@ void main() {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(glProg);
         gl.bindVertexArray(this.glVao);
         const [ar, ag, ab] = hexToRgb01(this.config.accentHex);
@@ -2208,7 +2210,7 @@ void main() {
       canvas.className = `wa-studio-fx-canvas wa-studio-fx-${this.surface}`;
       canvas.dataset.waStudioFx = this.surface;
       canvas.dataset.fxMode = this.currentConfig.mode;
-      target.insertBefore(canvas, target.firstChild ? target.firstChild.nextSibling : null);
+      target.insertBefore(canvas, target.firstChild);
       this.canvas = canvas;
       if (typeof ResizeObserver !== "undefined") {
         this.resizeObs = new ResizeObserver(() => this.handleResize());
@@ -2958,7 +2960,7 @@ void main() {
   // src/core/selectors.ts
   var REGION_SPECS = [
     { key: "app", label: "App Shell", critical: true, candidates: ["#app .two", "#app > div > div", '[data-testid="app-wrapper"]', "#app"] },
-    { key: "navRail", label: "Left Nav Rail", critical: false, candidates: ['header[data-testid="chatlist-header-rail"]', '[data-testid="navbar-rail"]', 'div[role="tablist"]', "#app nav", '[data-wa-role="nav-rail"]'] },
+    { key: "navRail", label: "Left Nav Rail", critical: false, candidates: ['[data-wa-studio-nav="1"]', 'header[data-testid="chatlist-header-rail"]', '[data-testid="navbar-rail"]', '[data-testid="chatlist-nav"]', "#app nav", '[data-wa-role="nav-rail"]'] },
     { key: "sidebar", label: "Chat Sidebar", critical: true, candidates: ["#side", '[data-testid="chatlist-panel"]', "aside"] },
     { key: "chatListHeader", label: "Sidebar Header", critical: false, candidates: ["#side > header", '[data-testid="chatlist-header"]', "#side header"] },
     { key: "chatList", label: "Chat List", critical: false, candidates: ["#pane-side", '[data-testid="chat-list"]', '[aria-label="Chat list"]'] },
@@ -3038,11 +3040,62 @@ void main() {
       }
       return spec.candidates[0];
     }
+    tagStructuralRegions() {
+      const sideEl = this.query("sidebar");
+      const mainEl = this.query("main");
+      let navCandidate = document.querySelector('header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav');
+      if (!navCandidate && sideEl) {
+        const sideRect = sideEl.getBoundingClientRect();
+        const appEl = document.querySelector("#app") || document.body;
+        let best = null;
+        appEl.querySelectorAll("header, nav, div, aside").forEach((el) => {
+          if (el === sideEl || el.contains(sideEl) || sideEl.contains(el)) return;
+          const r = el.getBoundingClientRect();
+          if (r.width >= 40 && r.width <= 96 && r.height >= Math.max(260, window.innerHeight * 0.55) && r.right <= sideRect.left + 8 && r.left <= 24) {
+            const tagBonus = el.tagName === "HEADER" || el.tagName === "NAV" ? 20 : 0;
+            const score = r.height - Math.abs(r.width - 64) * 2 + tagBonus;
+            if (!best || score > best.score) best = { el, score };
+          }
+        });
+        if (best) navCandidate = best.el;
+      }
+      document.querySelectorAll('[data-wa-studio-nav="1"]').forEach((el) => {
+        if (el !== navCandidate) el.removeAttribute("data-wa-studio-nav");
+      });
+      if (navCandidate) navCandidate.setAttribute("data-wa-studio-nav", "1");
+      let emptyCandidate = null;
+      if (!mainEl && sideEl) {
+        const sideRect = sideEl.getBoundingClientRect();
+        const parent = sideEl.parentElement;
+        if (parent) {
+          let bestW = 0;
+          for (const sib of Array.from(parent.children)) {
+            if (sib === sideEl || sib === navCandidate || sib.contains(sideEl)) continue;
+            if (sib.tagName === "MAIN" || sib.querySelector('footer, [contenteditable="true"], .message-in, .message-out, [data-msg-dir]')) {
+              continue;
+            }
+            const r = sib.getBoundingClientRect();
+            if (r.left >= sideRect.right - 12 && r.width >= 200 && r.height >= 260 && r.width > bestW) {
+              bestW = r.width;
+              emptyCandidate = sib;
+            }
+          }
+        }
+      }
+      document.querySelectorAll('[data-wa-studio-empty="1"]').forEach((el) => {
+        if (el !== emptyCandidate) el.removeAttribute("data-wa-studio-empty");
+      });
+      if (emptyCandidate) emptyCandidate.setAttribute("data-wa-studio-empty", "1");
+      return { navRail: navCandidate, emptyStage: emptyCandidate };
+    }
     probe() {
+      this.tagStructuralRegions();
       const regions = [];
       let totalScore = 0;
       let criticalScore = 0;
       let criticalCount = 0;
+      const hasOpenChat = Boolean(this.query("main"));
+      const isWelcomeScreen = !hasOpenChat && Boolean(document.querySelector('[data-wa-studio-empty="1"]'));
       for (const spec of REGION_SPECS) {
         const override = this.overrides[spec.key];
         const candidates = override ? [override, ...spec.candidates] : spec.candidates;
@@ -3063,7 +3116,8 @@ void main() {
         }
         const confidence = matchedSel ? Number(rankBonus.toFixed(2)) : 0;
         totalScore += confidence;
-        if (spec.critical) {
+        const isActiveCritical = spec.critical && (!isWelcomeScreen || spec.key === "app" || spec.key === "sidebar");
+        if (isActiveCritical) {
           criticalScore += confidence;
           criticalCount++;
         }
@@ -3079,7 +3133,7 @@ void main() {
       }
       const overallConfidence = Number((totalScore / Math.max(1, REGION_SPECS.length)).toFixed(2));
       const criticalConfidence = Number((criticalScore / Math.max(1, criticalCount)).toFixed(2));
-      const safeMode = criticalConfidence < 0.45;
+      const safeMode = criticalCount > 0 && criticalConfidence < 0.45;
       this.lastReport = {
         overallConfidence,
         criticalConfidence,
@@ -4224,7 +4278,7 @@ ${schemaVars}
   }
 
   /* Local WDS surface token overrides (never stomp global native modals/dialogs) */
-  #app, #side, #main, #pane-side {
+  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"] {
     --background-default: transparent !important;
     --background-default-hover: rgba(255, 255, 255, 0.06) !important;
     --panel-background: transparent !important;
@@ -4235,8 +4289,16 @@ ${schemaVars}
     --rich-text-panel-background: transparent !important;
     --chat-background: transparent !important;
     --WDS-surface-default: transparent !important;
+    --WDS-surface-default-alt: transparent !important;
     --WDS-surface-elevated-default: rgba(255, 255, 255, 0.05) !important;
     --WDS-surface-emphasized: rgba(255, 255, 255, 0.06) !important;
+    --WDS-background-default: transparent !important;
+    --WDS-background-wash-plain: transparent !important;
+    --WDS-background-wash-inset: transparent !important;
+    --navbar-background: transparent !important;
+    --intro-background: transparent !important;
+    --startup-background: transparent !important;
+    --conversation-panel-border: transparent !important;
     --WDS-persistent-activity-indicator: ${t.accent} !important;
     --incoming-background: ${msgInBg} !important;
     --outgoing-background: ${msgOutBg} !important;
@@ -4247,13 +4309,15 @@ ${schemaVars}
     font-family: var(--wa-studio-font);
   }
 
-  html, body, #app, #app > div, #app .two {
+  html, body, #app {
     background: #060910 !important;
   }
 
-  /* Left Navigation Rail \u2014 translucent glass, zero opaque slab */
+  /* Left Navigation Rail \u2014 translucent glass, zero opaque slab (works with structural tag + legacy selectors) */
+  [data-wa-studio-nav="1"],
   header[data-testid="chatlist-header-rail"],
   [data-testid="navbar-rail"],
+  [data-testid="chatlist-nav"],
   #app nav,
   [data-wa-role="nav-rail"] {
     background: ${navBg} !important;
@@ -4263,15 +4327,14 @@ ${schemaVars}
     border-right: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    position: relative !important;
-    z-index: 6 !important;
     transition: background-color 320ms ease, backdrop-filter 320ms ease;
   }
 
-  /* Sidebar Container & Header */
+  /* Sidebar Container \u2014 NEVER force position/overflow overrides on inner WA children!
+     isolation: isolate puts media (z:-2) and FX (z:-1) strictly behind EVERY child element. */
   #side, [data-testid="chatlist-panel"] {
     position: relative !important;
-    overflow: hidden !important;
+    isolation: isolate;
     background: ${sidebarBg} !important;
     background-color: ${sidebarBg} !important;
     backdrop-filter: ${sidebarBackdrop} !important;
@@ -4282,14 +4345,11 @@ ${schemaVars}
                 opacity 220ms ease,
                 transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
                 background-color 320ms ease;
-    ${hasSideMedia ? "isolation: isolate;" : ""}
   }
 
   #side > header,
   [data-testid="chatlist-header"],
   #side header {
-    position: relative !important;
-    z-index: 4 !important;
     background: ${headerBg} !important;
     background-color: ${headerBg} !important;
     backdrop-filter: ${headerBackdrop} !important;
@@ -4300,27 +4360,53 @@ ${schemaVars}
     transition: background-color 320ms ease;
   }
 
-  #pane-side, [data-testid="chat-list"], #side > div {
-    position: relative !important;
-    z-index: 3 !important;
-    background: transparent !important;
+  /* Keep inner chat list & search wrappers transparent WITHOUT altering position/height/z-index! */
+  #pane-side, [data-testid="chat-list"], #side > div:not(.wa-studio-media-layer) {
     background-color: transparent !important;
   }
 
-  /* Floating Sidebar Chat Cards \u2014 single clean border + cursor-follow specular sheen */
-  #pane-side [data-testid="cell-frame-container"],
-  #pane-side [role="listitem"],
-  #pane-side [role="row"],
-  #pane-side .chat-row {
+  /* Empty welcome home stage (when no chat is open) \u2014 blends seamlessly instead of flat #161717 */
+  [data-wa-studio-empty="1"] {
     position: relative !important;
-    margin: 4px 8px !important;
+    isolation: isolate;
+    overflow: hidden !important;
+    background: ${hasChatMedia ? "transparent" : hexToRgba(t.incomingBg, 0.25)} !important;
+    background-color: ${hasChatMedia ? "transparent" : hexToRgba(t.incomingBg, 0.25)} !important;
+  }
+  [data-wa-studio-empty="1"] > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas) {
+    background-color: transparent !important;
+  }
+
+  /* Virtual-list safe wrappers: NEVER force position/height overrides on [role="listitem"] or [role="row"]!
+     Keep outer wrappers completely transparent and borderless so nested DOMs NEVER double-border or create row gaps. */
+  #pane-side [role="listitem"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="row"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="listitem"]:has([role="row"]),
+  #pane-side [aria-selected="true"]:has([data-testid="cell-frame-container"]),
+  #pane-side [aria-selected="true"]:has([role="row"]) {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+  }
+
+  /* Add gentle horizontal/vertical breathing room on virtualized outer row without breaking translateY() */
+  #pane-side [role="listitem"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="row"]:has([data-testid="cell-frame-container"]):not([role="listitem"] [role="row"]) {
+    padding: 3px 8px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Single leaf Floating Sidebar Chat Card \u2014 ONE clean border, ZERO fogged sheen when idle */
+  #pane-side [data-testid="cell-frame-container"],
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])),
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="listitem"])),
+  #pane-side .chat-row:not(:has([data-testid="cell-frame-container"])) {
+    box-sizing: border-box !important;
     border-radius: var(--wa-studio-card-radius) !important;
     background-color: ${cardBg} !important;
-    background-image: radial-gradient(
-      260px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
-      rgba(255, 255, 255, var(--wa-studio-sheen-alpha)),
-      transparent 70%
-    ) !important;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 55%) !important;
     border: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
@@ -4329,11 +4415,28 @@ ${schemaVars}
                 border-color 220ms ease;
   }
 
-  /* Single-border cleanup: kill nested inner borders/shadows/outlines */
+  /* Margins only when card is NOT already padded by a virtualized outer row wrapper */
+  #pane-side > [data-testid="cell-frame-container"],
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])),
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])):not([role="listitem"] [role="row"]),
+  #pane-side > .chat-row {
+    margin: 3px 8px !important;
+    width: calc(100% - 16px) !important;
+  }
+
+  /* Nested cell-frame-container inside a padded virtual row fills the padded slot cleanly */
+  #pane-side [role="listitem"] [data-testid="cell-frame-container"],
+  #pane-side [role="row"] [data-testid="cell-frame-container"] {
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  /* Single-border cleanup: kill nested inner borders/shadows/outlines/backgrounds */
   #pane-side [data-testid="cell-frame-container"] > div,
   #pane-side [data-testid="cell-frame-container"] > div > div,
-  #pane-side [role="listitem"] > div,
-  #pane-side [role="row"] > div,
+  #pane-side [role="gridcell"],
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])) > div,
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])) > div,
   #pane-side .chat-row > div {
     background: transparent !important;
     border: 0 none transparent !important;
@@ -4342,16 +4445,23 @@ ${schemaVars}
   }
 
   #pane-side [data-testid="cell-frame-container"]:hover,
-  #pane-side [role="listitem"]:hover,
-  #pane-side [role="row"]:hover,
-  #pane-side .chat-row:hover {
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])):hover,
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="listitem"])):hover,
+  #pane-side .chat-row:not(:has([data-testid="cell-frame-container"])):hover {
     border-color: ${accentGlow} !important;
+    background-image: radial-gradient(
+      200px circle at var(--wa-studio-card-x, 50%) var(--wa-studio-card-y, 50%),
+      rgba(255, 255, 255, ${(t.specularSheen * 0.65).toFixed(3)}),
+      transparent 68%
+    ), linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 55%) !important;
     transform: translateX(2px);
   }
 
-  #pane-side [aria-selected="true"],
-  #pane-side .selected,
-  #pane-side [data-active="true"] {
+  #pane-side [aria-selected="true"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])),
+  #pane-side [aria-selected="true"] [data-testid="cell-frame-container"],
+  #pane-side .selected:not(:has([data-testid="cell-frame-container"])),
+  #pane-side .selected [data-testid="cell-frame-container"],
+  #pane-side [data-active="true"]:not(:has([data-testid="cell-frame-container"])) {
     border-color: ${t.accent} !important;
     background-color: ${hexToRgba(t.accent, 0.16)} !important;
     box-shadow: 0 0 0 1px ${hexToRgba(t.accent, 0.18)}, 0 6px 18px rgba(0, 0, 0, 0.18) !important;
@@ -4365,11 +4475,10 @@ ${schemaVars}
     isolation: isolate;
   }
 
+  /* Keep #side header & #main header crisp and non-wrapping without disturbing child layout */
   #main > header,
   [data-testid="conversation-header"],
   #main header {
-    position: relative !important;
-    z-index: 6 !important;
     background: ${headerBg} !important;
     background-color: ${headerBg} !important;
     backdrop-filter: ${headerBackdrop} !important;
@@ -4380,19 +4489,21 @@ ${schemaVars}
     transition: background-color 320ms ease;
   }
 
+  #main > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header):not(footer),
+  #main [data-testid="conversation-panel-body"],
   #main [data-testid="conversation-panel-messages"],
   #main .copyable-area,
   #main [data-scroll-area="messages"] {
-    position: relative !important;
-    z-index: 3 !important;
-    background: transparent !important;
     background-color: transparent !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting) when theming */
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
-  #main .copyable-area > div[style*="background-image"] {
+  #main [data-testid="chat-background"],
+  #main [data-testid="conversation-panel-body"] > div[style*="background-image"],
+  #main .copyable-area > div[style*="background-image"],
+  #main > div[style*="background-image"] {
     opacity: 0 !important;
     background-image: none !important;
   }
@@ -4410,11 +4521,7 @@ ${schemaVars}
   #main .message-in > div,
   #main [data-msg-dir="in"] > div {
     background-color: ${msgInBg} !important;
-    background-image: radial-gradient(
-      240px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
-      rgba(255, 255, 255, ${(t.specularSheen * 0.7).toFixed(3)}),
-      transparent 72%
-    ) !important;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.055), transparent 48%) !important;
     color: ${t.incomingText} !important;
     border-radius: var(--wa-studio-bubble-radius) !important;
     border: 1px solid ${glassBorder} !important;
@@ -4432,11 +4539,7 @@ ${schemaVars}
   #main .message-out > div,
   #main [data-msg-dir="out"] > div {
     background-color: ${msgOutBg} !important;
-    background-image: radial-gradient(
-      240px circle at var(--wa-studio-sheen-x) var(--wa-studio-sheen-y),
-      rgba(255, 255, 255, ${(t.specularSheen * 0.85).toFixed(3)}),
-      transparent 72%
-    ) !important;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent 48%) !important;
     color: ${t.outgoingText} !important;
     border-radius: var(--wa-studio-bubble-radius) !important;
     border: 1px solid ${hexToRgba(t.accent, Math.min(0.45, t.glassBorderAlpha + 0.12))} !important;
@@ -4478,6 +4581,7 @@ ${schemaVars}
   #main > footer,
   [data-testid="compose-box"],
   #main footer {
+    box-sizing: border-box !important;
     position: relative !important;
     z-index: 6 !important;
     background: transparent !important;
@@ -4488,8 +4592,8 @@ ${schemaVars}
     padding: 8px 14px 12px !important;
   }
 
-  #main footer > div,
-  #main footer .copyable-area {
+  #main footer > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) {
+    box-sizing: border-box !important;
     background: ${composeBg} !important;
     background-color: ${composeBg} !important;
     backdrop-filter: ${composeBackdrop} !important;
@@ -4539,11 +4643,11 @@ ${schemaVars}
     box-shadow: 0 0 12px ${accentGlow} !important;
   }` : ""}
 
-  /* Media Compositor Layers */
+  /* Media Compositor Layers \u2014 ALWAYS behind FX (z:-1) and ALL WA UI (z:auto/0+) inside isolation: isolate */
   .wa-studio-media-layer {
     position: absolute;
     inset: 0;
-    z-index: 0;
+    z-index: -2;
     pointer-events: none;
     overflow: hidden;
   }
@@ -4584,13 +4688,13 @@ ${schemaVars}
     pointer-events: none;
   }
 
-  /* FX Canvas Layer */
+  /* FX Canvas Layer \u2014 strictly behind ALL WA UI (z:-1) inside isolation: isolate */
   .wa-studio-fx-canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
-    z-index: 2;
+    z-index: -1;
     pointer-events: none;
   }
 
@@ -5474,7 +5578,7 @@ ${schemaVars}
         bgKey = "headerBg";
         alphaKey = "headerAlpha";
         blurKey = "headerBlur";
-      } else if (target.closest('header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], #app nav')) {
+      } else if (target.closest('[data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav')) {
         label = "Left Nav Rail";
         bgKey = "navBg";
         alphaKey = "navAlpha";
@@ -5775,7 +5879,7 @@ ${schemaVars}
         if (!this.inspectActive || !this.inspectHoverBox) return;
         const el = document.elementFromPoint(e.clientX, e.clientY);
         if (!el || el.closest(".was-popover, .was-inspect-banner")) return;
-        const target = el.closest('#main footer > div, #main .message-in > div, #main .message-out > div, #main > header, #side > header, header[data-testid="chatlist-header-rail"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
+        const target = el.closest('#main footer > div, #main .message-in > div, #main .message-out > div, #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
         const r = target.getBoundingClientRect();
         this.inspectHoverBox.style.left = `${r.left}px`;
         this.inspectHoverBox.style.top = `${r.top}px`;
@@ -5788,7 +5892,7 @@ ${schemaVars}
         if (!el || el.closest(".was-popover, .was-inspect-banner")) return;
         e.preventDefault();
         e.stopPropagation();
-        const target = el.closest('#main footer, #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, header[data-testid="chatlist-header-rail"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
+        const target = el.closest('#main footer, #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
         this.openSurfacePopover(target);
       }, true);
       let dragDepth = 0;
@@ -5901,7 +6005,7 @@ ${schemaVars}
   var tabVisible = document.visibilityState === "visible" && document.hasFocus();
   var forcedHidden = null;
   var sheenRaf = 0;
-  var pendingPointer = { x: 0.5, y: 0.5 };
+  var pendingPointer = { x: 0.5, y: 0.5, clientX: 0, clientY: 0, target: null };
   var lastRenderReport = null;
   function isVisible() {
     if (forcedHidden !== null) return !forcedHidden;
@@ -6124,27 +6228,33 @@ ${schemaVars}
     return cmds;
   }
   function renderAll(_scope = "all") {
-    const st = store.getState();
-    selectors.setOverrides(st.selectorOverrides);
-    currentChat = resolveChatIdentityFromMain();
-    const effective = store.resolveEffective(currentChat);
-    themeCompiler.apply(st, effective);
-    const mainEl = selectors.query("main");
-    const sideEl = selectors.query("sidebar");
-    const vis = isVisible();
-    media.chat.applyConfig(mainEl, effective.chatMedia, st.enabled, vis);
-    media.sidebar.applyConfig(sideEl, effective.sidebarMedia, st.enabled, vis);
-    const chamPal = store.getChameleonPalette();
-    const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
-    const fxSecondary = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.secondary : "#6366f1";
-    fxEngine.apply(mainEl, sideEl, effective.chatFx, effective.sidebarFx, st.fx, fxAccent, fxSecondary, st.enabled, vis);
-    ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: "off" }, vis);
-    if (currentChat.id && currentChat.id !== lastChatId) {
-      lastChatId = currentChat.id;
-      if (st.enabled && st.fx.chatEnterAnim) themeCompiler.triggerChatEnter();
+    try {
+      const st = store.getState();
+      selectors.setOverrides(st.selectorOverrides);
+      const { emptyStage } = selectors.tagStructuralRegions();
+      currentChat = resolveChatIdentityFromMain();
+      const effective = store.resolveEffective(currentChat);
+      themeCompiler.apply(st, effective);
+      const mainEl = selectors.query("main");
+      const stageEl = mainEl || emptyStage;
+      const sideEl = selectors.query("sidebar");
+      const vis = isVisible();
+      media.chat.applyConfig(stageEl, effective.chatMedia, st.enabled, vis);
+      media.sidebar.applyConfig(sideEl, effective.sidebarMedia, st.enabled, vis);
+      const chamPal = store.getChameleonPalette();
+      const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
+      const fxSecondary = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.secondary : "#6366f1";
+      fxEngine.apply(stageEl, sideEl, effective.chatFx, effective.sidebarFx, st.fx, fxAccent, fxSecondary, st.enabled, vis);
+      ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: "off" }, vis);
+      if (currentChat.id && currentChat.id !== lastChatId) {
+        lastChatId = currentChat.id;
+        if (st.enabled && st.fx.chatEnterAnim) themeCompiler.triggerChatEnter();
+      }
+      lastRenderReport = selectors.probe();
+      overlay.syncSafeModeBanner(lastRenderReport);
+    } catch (err) {
+      console.warn("[WA Studio] renderAll error:", err);
     }
-    lastRenderReport = selectors.probe();
-    overlay.syncSafeModeBanner(lastRenderReport);
   }
   async function runStartupOrphanSweep() {
     try {
@@ -6161,12 +6271,28 @@ ${schemaVars}
     document.addEventListener("pointermove", (e) => {
       const nx = e.clientX / Math.max(1, window.innerWidth) * 2 - 1;
       const ny = e.clientY / Math.max(1, window.innerHeight) * 2 - 1;
-      pendingPointer = { x: e.clientX / Math.max(1, window.innerWidth) * 100, y: e.clientY / Math.max(1, window.innerHeight) * 100 };
+      pendingPointer = {
+        x: e.clientX / Math.max(1, window.innerWidth) * 100,
+        y: e.clientY / Math.max(1, window.innerHeight) * 100,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        target: e.target instanceof Element ? e.target : null
+      };
       if (!sheenRaf) {
         sheenRaf = requestAnimationFrame(() => {
           sheenRaf = 0;
           const st = store.getState();
           themeCompiler.updateSheenCoords(pendingPointer.x, pendingPointer.y);
+          const card = pendingPointer.target?.closest(
+            '#pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row'
+          );
+          if (card) {
+            const r = card.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) {
+              card.style.setProperty("--wa-studio-card-x", `${((pendingPointer.clientX - r.left) / r.width * 100).toFixed(1)}%`);
+              card.style.setProperty("--wa-studio-card-y", `${((pendingPointer.clientY - r.top) / r.height * 100).toFixed(1)}%`);
+            }
+          }
           if (st.enabled && st.tokens.parallaxStrength > 0) {
             media.setParallax(nx, ny, st.tokens.parallaxStrength);
           }
@@ -6308,7 +6434,8 @@ ${schemaVars}
       };
     }
     if (type === "SET_STATE") {
-      store.applyExternalState(msg.state, msg.scope || "all", true);
+      const rec = msg.recordHistory !== false;
+      store.applyExternalState(msg.state, msg.scope || "all", rec);
       await store.flushPersist();
       return { ok: true };
     }
@@ -6473,11 +6600,17 @@ ${schemaVars}
     return true;
   });
   async function boot() {
-    await store.init();
-    store.subscribe((_st, scope) => renderAll(scope));
-    bindPageEvents();
-    renderAll("all");
-    void runStartupOrphanSweep();
+    try {
+      await store.init();
+      store.subscribe((_st, scope) => renderAll(scope));
+      bindPageEvents();
+      renderAll("all");
+      setTimeout(() => renderAll("all"), 800);
+      setTimeout(() => renderAll("all"), 2200);
+      void runStartupOrphanSweep();
+    } catch (err) {
+      console.warn("[WA Studio] boot error:", err);
+    }
   }
   void boot();
 })();

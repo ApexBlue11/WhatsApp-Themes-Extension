@@ -25,6 +25,8 @@ let state: StudioState = structuredClone(DEFAULT_STATE);
 let diag: Record<string, unknown> | null = null;
 let statusMsg = 'Ready';
 let activeTab = 'style';
+let connState: 'connected' | 'no-tab' | 'stale-tab' = 'no-tab';
+let reconnectTimer: ReturnType<typeof setInterval> | null = null;
 let lastBundlePreview: { name: string; preview: string[]; mediaCount: number } | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -63,22 +65,28 @@ async function commitAndSync(immediate = false): Promise<void> {
   state.updatedAt = Date.now();
   if (immediate) {
     flushTimers();
-    await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
-    await sendToWa({ type: 'SET_STATE', state, scope: 'all' });
+    // Send SET_STATE FIRST so content.ts records Undo/Redo history & persists cleanly
+    const ack = await sendToWa({ type: 'SET_STATE', state, scope: 'all', recordHistory: true });
+    if (!ack?.ok) {
+      await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
+    }
     await refreshDiag();
     return;
   }
   if (!previewTimer) {
     previewTimer = setTimeout(() => {
       previewTimer = null;
-      void sendToWa({ type: 'SET_STATE', state, scope: 'all' });
+      void sendToWa({ type: 'SET_STATE', state, scope: 'all', recordHistory: false });
     }, 60);
   }
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    void chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
-  }, 180);
+    void (async () => {
+      const ack = await sendToWa({ type: 'SET_STATE', state, scope: 'all', recordHistory: true });
+      if (!ack?.ok) await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
+    })();
+  }, 220);
 }
 
 // Chunked binary transfer from Side Panel (chrome-extension://) -> WA Web tab's OPFS/IDB vault
@@ -181,12 +189,24 @@ function renderHeader(): void {
   const hist = (diag?.history as { undoCount?: number; redoCount?: number } | undefined) || {};
   document.getElementById('undoCnt')!.textContent = String(hist.undoCount || 0);
   document.getElementById('redoCnt')!.textContent = String(hist.redoCount || 0);
+  const chip = document.getElementById('activeChatChip')!;
   const chat = diag?.chat as { displayName?: string; kind?: string } | undefined;
-  document.getElementById('activeChatChip')!.textContent = chat?.displayName
-    ? `${chat.displayName} (${chat.kind || 'id'})`
-    : diag
-    ? 'No open chat'
-    : 'Open web.whatsapp.com';
+  if (connState === 'connected' && diag) {
+    chip.textContent = chat?.displayName ? `${chat.displayName} (${chat.kind || 'id'})` : 'Connected · pick a chat';
+    chip.style.color = '#38d9a9';
+    chip.style.cursor = 'default';
+    chip.title = '';
+  } else if (connState === 'stale-tab') {
+    chip.textContent = 'Click to reload WA tab';
+    chip.style.color = '#fbbf24';
+    chip.style.cursor = 'pointer';
+    chip.title = 'Extension updated — click to refresh web.whatsapp.com';
+  } else {
+    chip.textContent = 'Open web.whatsapp.com';
+    chip.style.color = '#94a3b8';
+    chip.style.cursor = 'default';
+    chip.title = '';
+  }
 }
 
 function renderStylePane(): void {
@@ -898,15 +918,43 @@ function renderActiveTab(): void {
 }
 
 async function refreshDiag(): Promise<void> {
+  const tab = await getWaTab();
+  if (!tab?.id) {
+    connState = 'no-tab';
+    diag = null;
+    renderHeader();
+    return;
+  }
   const res = await sendToWa({ type: 'GET_DIAGNOSTIC' });
   if (res?.ok) {
+    connState = 'connected';
     diag = res;
     if (res.state) state = sanitizeState(res.state);
+  } else {
+    connState = 'stale-tab';
+    diag = null;
   }
   renderHeader();
 }
 
+function ensureReconnectLoop(): void {
+  if (reconnectTimer) return;
+  reconnectTimer = setInterval(() => {
+    if (connState !== 'connected') {
+      void refreshDiag().then(() => {
+        if (connState === 'connected') renderActiveTab();
+      });
+    }
+  }, 2000);
+}
+
 function bindChrome(): void {
+  document.getElementById('activeChatChip')!.onclick = async () => {
+    if (connState !== 'stale-tab') return;
+    const tab = await getWaTab();
+    if (tab?.id) await chrome.tabs.reload(tab.id);
+    setStatus('Reloading WhatsApp Web tab…');
+  };
   document.getElementById('tabBar')!.addEventListener('click', (e) => {
     const btn = (e.target as Element).closest('.tab') as HTMLElement | null;
     if (!btn?.dataset.tab) return;
@@ -945,6 +993,14 @@ async function init(): Promise<void> {
   await refreshDiag();
   renderActiveTab();
   setStatus(statusMsg);
+  ensureReconnectLoop();
+
+  chrome.tabs?.onActivated?.addListener(() => { void refreshDiag(); });
+  chrome.tabs?.onUpdated?.addListener((_id, info, tab) => {
+    if (info.status === 'complete' && tab.url?.startsWith('https://web.whatsapp.com')) {
+      void refreshDiag().then(() => renderActiveTab());
+    }
+  });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes[STORAGE_KEYS.STATE]?.newValue) {

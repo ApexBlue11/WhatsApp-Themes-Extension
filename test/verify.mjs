@@ -1231,13 +1231,13 @@ try {
     `scenes=${popCheck.scenes}, fx=${popCheck.fx}, overflow=${popCheck.overflow}px, res="${popCheck.resText}"`,
   );
 
-  // #22 Persistent Side Panel Studio UI (sidepanel.html) + 0 overflow across ALL 6 tabs + screenshot #6
+  // #22 Persistent Side Panel Studio UI (sidepanel.html) + 0 overflow across ALL 6 tabs + #43 Pinned layout & Undo count + screenshot #6 & #14
   const { targetId: spTargetId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/${EXT_PREFIX}sidepanel.html` });
   const { sessionId: spSid } = await cdp.send('Target.attachToTarget', { targetId: spTargetId, flatten: true });
   await cdp.send('Runtime.enable', {}, spSid);
   await cdp.send('Page.enable', {}, spSid);
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 380, height: 820, deviceScaleFactor: 2, mobile: false }, spSid);
-  await wait(550);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 380, height: 640, deviceScaleFactor: 2, mobile: false }, spSid);
+  await wait(700);
   let maxSpOverflow = 0;
   for (const tab of ['style', 'media', 'fx', 'scenes', 'rules', 'system']) {
     await evalIn(cdp, spSid, `document.querySelector('.tab[data-tab="${tab}"]').click();`);
@@ -1254,12 +1254,172 @@ try {
   await wait(120);
   const shot6 = await cdp.send('Page.captureScreenshot', { format: 'png' }, spSid);
   fs.writeFileSync(path.join(SHOT_DIR, '06_sidepanel_studio.png'), Buffer.from(shot6.data, 'base64'));
+
+  // #41 Regression: click Antigravity Zen pack, verify live Undo click reverts pack, scroll body to bottom & assert pinned bars + connected chip
+  await evalIn(cdp, spSid, `document.querySelector('.pack-card[data-pack="floating-glass"]')?.click();`);
+  await wait(300);
+  const undoBefore = await evalIn(cdp, spSid, `Number(document.getElementById('undoCnt')?.textContent || '0')`);
+  await evalIn(cdp, spSid, `document.querySelector('.pack-card[data-pack="antigravity-zen"]')?.click();`);
+  await wait(450);
+  const spPin = await evalIn(cdp, spSid, `(() => {
+    const body = document.querySelector('.st-body');
+    body.scrollTop = body.scrollHeight;
+    const hd = document.querySelector('.st-hd').getBoundingClientRect();
+    const tabs = document.querySelector('.tabs').getBoundingClientRect();
+    const sb = document.querySelector('.status-bar').getBoundingClientRect();
+    const br = body.getBoundingClientRect();
+    const chip = document.getElementById('activeChatChip')?.textContent || '';
+    const undoAfter = Number(document.getElementById('undoCnt')?.textContent || '0');
+    const activePack = document.querySelector('.pack-card.active')?.dataset.pack || '';
+    const hdBg = getComputedStyle(document.querySelector('.st-hd')).backgroundColor;
+    const sbBg = getComputedStyle(document.querySelector('.status-bar')).backgroundColor;
+    const isOpaque = (c) => !c.includes('rgba(') || c.endsWith(', 1)');
+    return {
+      scrolled: body.scrollTop > 100,
+      tabsVisible: tabs.height >= 24 && document.querySelectorAll('.tabs .tab').length === 6,
+      noTopOverlap: tabs.top >= hd.bottom - 1,
+      noBottomOverlap: sb.top >= br.bottom - 2,
+      opaqueBars: isOpaque(hdBg) && isOpaque(sbBg),
+      connected: !chip.includes('Open web.whatsapp.com') && !chip.includes('reload'),
+      undoActive: undoAfter >= 1 && (undoAfter > ${undoBefore} || undoAfter === 50) && activePack === 'antigravity-zen',
+      chip,
+      undoBefore: ${undoBefore},
+      undoAfter,
+      activePack,
+      hdBottom: hd.bottom,
+      tabsTop: tabs.top,
+      brBottom: br.bottom,
+      sbTop: sb.top,
+    };
+  })()`);
+  const shot14 = await cdp.send('Page.captureScreenshot', { format: 'png' }, spSid);
+  fs.writeFileSync(path.join(SHOT_DIR, '14_sidepanel_scrolled_pinned.png'), Buffer.from(shot14.data, 'base64'));
+  await evalIn(cdp, spSid, `document.getElementById('btnUndo')?.click();`);
+  await wait(350);
+  const packAfterUndo = await evalIn(cdp, spSid, `document.querySelector('.pack-card.active')?.dataset.pack || ''`);
   await cdp.send('Target.closeTarget', { targetId: spTargetId });
   record(
     22,
     'Persistent Side Panel Studio (6 tabs, folder picker, schema UI, 0 overflow)',
     maxSpOverflow <= 0 && hasFolderPicker >= 2 && schemaGroups === 2,
     `maxOverflow=${maxSpOverflow}px, folderPickers=${hasFolderPicker}, schemaGroups=${schemaGroups}`,
+  );
+  record(
+    41,
+    'Side Panel pinned bars, solid backgrounds, live reconnect & Undo history',
+    spPin.scrolled && spPin.tabsVisible && spPin.noTopOverlap && spPin.noBottomOverlap && spPin.opaqueBars && spPin.connected && spPin.undoActive && packAfterUndo === 'floating-glass',
+    `chip="${spPin.chip}", undo=${spPin.undoBefore}->${spPin.undoAfter}, pack=${spPin.activePack}->undo:${packAfterUndo}, hdB=${Math.round(spPin.hdBottom)}<=tabsT=${Math.round(spPin.tabsTop)}, opaque=${spPin.opaqueBars}`,
+  );
+
+  // #42 Regression: Real 2026 WDS nested virtualized #pane-side (zero double borders, exact 72px pitch, no clip, rows above FX canvas)
+  await sendWa({ type: 'PATCH_STATE', patch: { ux: { focusMode: false, privacyBlur: false, splashEnabled: false, splashStyle: 'aurora', showUnreadGlow: true }, fx: { mode: 'fireflies', sidebarMode: 'fireflies', density: 1, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true } } });
+  await wait(250);
+  const wdsCheck = await evalIn(cdp, waSid, `(() => {
+    const side = document.getElementById('side');
+    const oldPane = document.getElementById('pane-side');
+    oldPane.innerHTML = '';
+    const vWrap = document.createElement('div');
+    vWrap.id = 'wds-abs-list';
+    vWrap.style.cssText = 'position:absolute;top:58px;bottom:0;left:0;right:0;overflow-y:auto;';
+    const scroller = document.createElement('div');
+    scroller.style.cssText = 'position:relative;height:400px;width:100%;';
+    const names = ['Babu', 'My SRM Handrest', 'Badminton', 'Allen New'];
+    names.forEach((n, i) => {
+      const li = document.createElement('div');
+      li.setAttribute('role', 'listitem');
+      li.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:72px;transform:translateY(' + (i * 72) + 'px);';
+      const row = document.createElement('div');
+      row.setAttribute('role', 'row');
+      row.style.cssText = 'height:100%;';
+      if (i === 1) row.setAttribute('aria-selected', 'true');
+      const card = document.createElement('div');
+      card.setAttribute('data-testid', 'cell-frame-container');
+      card.style.cssText = 'height:100%;display:flex;align-items:center;padding:0 12px;gap:10px;';
+      card.innerHTML = '<div style="width:38px;height:38px;border-radius:50%;background:#334155;flex-shrink:0;"></div><div style="flex:1;min-width:0;"><div style="font-weight:600;font-size:13.5px;color:#eef4ff;">' + n + '</div><div style="font-size:12px;color:#94a3b8;">Latest message</div></div>';
+      row.appendChild(card);
+      li.appendChild(row);
+      scroller.appendChild(li);
+    });
+    vWrap.appendChild(scroller);
+    oldPane.appendChild(vWrap);
+    return true;
+  })()`);
+  await wait(350);
+  const wdsStats = await evalIn(cdp, waSid, `(() => {
+    const pane = document.getElementById('pane-side');
+    const pr = pane.getBoundingClientRect();
+    const list = document.getElementById('wds-abs-list');
+    const lis = Array.from(pane.querySelectorAll('[role="listitem"]'));
+    const rows = Array.from(pane.querySelectorAll('[role="row"]'));
+    const cards = Array.from(pane.querySelectorAll('[data-testid="cell-frame-container"]'));
+    const r0 = cards[0].getBoundingClientRect();
+    const r1 = cards[1].getBoundingClientRect();
+    const hit = document.elementFromPoint(r1.left + 80, r1.top + r1.height / 2);
+    const fx = document.querySelector('#side .wa-studio-fx-canvas');
+    const selBorderOuter = parseFloat(getComputedStyle(rows[1]).borderTopWidth) || 0;
+    const selBorderInner = parseFloat(getComputedStyle(cards[1]).borderTopWidth) || 0;
+    return {
+      listHeight: list.getBoundingClientRect().height,
+      li0Pos: getComputedStyle(lis[0]).position,
+      liOuterBorder: parseFloat(getComputedStyle(lis[0]).borderTopWidth) || 0,
+      rowOuterBorder: parseFloat(getComputedStyle(rows[0]).borderTopWidth) || 0,
+      cardBorder: parseFloat(getComputedStyle(cards[0]).borderTopWidth) || 0,
+      selBorderOuter,
+      selBorderInner,
+      pitch: Math.round(r1.top - r0.top),
+      cardLeftOk: r0.left >= pr.left - 0.5,
+      cardRightOk: r0.right <= pr.right + 1.5,
+      hitNotFx: Boolean(hit && hit !== fx && !hit.classList.contains('wa-studio-fx-canvas')),
+      fxZ: fx ? getComputedStyle(fx).zIndex : 'none',
+    };
+  })()`);
+  const shot12 = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
+  fs.writeFileSync(path.join(SHOT_DIR, '12_wds_nested_side.png'), Buffer.from(shot12.data, 'base64'));
+  record(
+    42,
+    '2026 WDS nested virtual list (0 double borders, 72px pitch, no clip, above FX)',
+    wdsCheck && wdsStats.listHeight > 400 && wdsStats.li0Pos === 'absolute' && wdsStats.liOuterBorder === 0 && wdsStats.rowOuterBorder === 0 && wdsStats.selBorderOuter === 0 && wdsStats.cardBorder === 1 && wdsStats.selBorderInner === 1 && wdsStats.pitch === 72 && wdsStats.cardLeftOk && wdsStats.cardRightOk && wdsStats.hitNotFx,
+    JSON.stringify(wdsStats),
+  );
+
+  // #43 Regression: Welcome / no-chat-open screen (#main absent) + untagged left rail + WebGL2 Aurora FX visible
+  await evalIn(cdp, waSid, `(() => {
+    const rail = document.querySelector('header[data-testid="chatlist-header-rail"]');
+    rail.removeAttribute('data-testid');
+    rail.removeAttribute('role');
+    const main = document.getElementById('main');
+    const empty = document.createElement('div');
+    empty.id = 'welcome-stage';
+    empty.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;background:#161717;color:#eef4ff;gap:12px;';
+    empty.innerHTML = '<div style="font-size:24px;font-weight:700;">Voice and video calling is now available</div><div style="opacity:.7;font-size:13px;">Now you can make and join calls on WhatsApp Web.</div>';
+    main.replaceWith(empty);
+  })()`);
+  await sendWa({ type: 'PATCH_STATE', patch: { fx: { mode: 'aurora', sidebarMode: 'aurora', density: 1.2, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true } } });
+  await sendWa({ type: 'RE_RENDER' });
+  await wait(800);
+  const welcomeCheck = await evalIn(cdp, waSid, `(() => {
+    const nav = document.querySelector('[data-wa-studio-nav="1"]');
+    const emp = document.querySelector('[data-wa-studio-empty="1"]');
+    const fx = emp?.querySelector('.wa-studio-fx-canvas');
+    const safeBanner = document.querySelector('[data-wa-studio-safe-mode]');
+    return {
+      navTagged: Boolean(nav),
+      emptyTagged: Boolean(emp),
+      fxMounted: Boolean(fx && fx.dataset.fxMode === 'aurora'),
+      fxZ: fx ? getComputedStyle(fx).zIndex : 'none',
+      navBg: nav ? getComputedStyle(nav).backgroundColor : 'none',
+      empBg: emp ? getComputedStyle(emp).backgroundColor : 'none',
+      safeModeOpen: Boolean(safeBanner),
+    };
+  })()`);
+  const diagWelcome = await sendWa({ type: 'GET_DIAGNOSTIC' });
+  const shot13 = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
+  fs.writeFileSync(path.join(SHOT_DIR, '13_welcome_screen_aurora.png'), Buffer.from(shot13.data, 'base64'));
+  record(
+    43,
+    'Welcome screen (#main absent) + untagged nav rail + Aurora FX + no false Safe Mode',
+    welcomeCheck.navTagged && welcomeCheck.emptyTagged && welcomeCheck.fxMounted && !welcomeCheck.safeModeOpen && diagWelcome?.selectors?.safeMode === false,
+    JSON.stringify(welcomeCheck),
   );
 
   console.log('\nConsole errors on WA Web:', consoleErrors.length, consoleErrors);

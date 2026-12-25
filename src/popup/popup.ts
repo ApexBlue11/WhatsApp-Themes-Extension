@@ -24,8 +24,11 @@ async function sendToWa(msg: Record<string, unknown>): Promise<Record<string, un
 
 async function persistAndSync(): Promise<void> {
   state.updatedAt = Date.now();
-  await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
-  await sendToWa({ type: 'SET_STATE', state, scope: 'all' });
+  // Send SET_STATE FIRST so content.ts records Undo/Redo history & persists cleanly
+  const ack = await sendToWa({ type: 'SET_STATE', state, scope: 'all', recordHistory: true });
+  if (!ack?.ok) {
+    await chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
+  }
   render();
 }
 

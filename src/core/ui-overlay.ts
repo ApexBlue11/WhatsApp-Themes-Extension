@@ -378,7 +378,7 @@ export class UiOverlayManager {
     } else if (target.closest('#main > header, #main header')) {
       label = 'Chat Header';
       bgKey = 'headerBg'; alphaKey = 'headerAlpha'; blurKey = 'headerBlur';
-    } else if (target.closest('header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], #app nav')) {
+    } else if (target.closest('[data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav')) {
       label = 'Left Nav Rail';
       bgKey = 'navBg'; alphaKey = 'navAlpha'; blurKey = 'navBlur';
     } else if (target.closest('#side > header, #side header')) {
@@ -698,7 +698,7 @@ export class UiOverlayManager {
       const el = document.elementFromPoint(e.clientX, e.clientY);
       if (!el || el.closest('.was-popover, .was-inspect-banner')) return;
       const target =
-        el.closest('#main footer > div, #main .message-in > div, #main .message-out > div, #main > header, #side > header, header[data-testid="chatlist-header-rail"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
+        el.closest('#main footer > div, #main .message-in > div, #main .message-out > div, #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
       const r = target.getBoundingClientRect();
       this.inspectHoverBox.style.left = `${r.left}px`;
       this.inspectHoverBox.style.top = `${r.top}px`;
@@ -713,7 +713,7 @@ export class UiOverlayManager {
       e.preventDefault();
       e.stopPropagation();
       const target =
-        el.closest('#main footer, #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, header[data-testid="chatlist-header-rail"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
+        el.closest('#main footer, #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
       this.openSurfacePopover(target);
     }, true);
 

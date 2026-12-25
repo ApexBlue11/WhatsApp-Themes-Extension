@@ -45,7 +45,7 @@ export interface SelectorReport {
 
 export const REGION_SPECS: RegionSpec[] = [
   { key: 'app', label: 'App Shell', critical: true, candidates: ['#app .two', '#app > div > div', '[data-testid="app-wrapper"]', '#app'] },
-  { key: 'navRail', label: 'Left Nav Rail', critical: false, candidates: ['header[data-testid="chatlist-header-rail"]', '[data-testid="navbar-rail"]', 'div[role="tablist"]', '#app nav', '[data-wa-role="nav-rail"]'] },
+  { key: 'navRail', label: 'Left Nav Rail', critical: false, candidates: ['[data-wa-studio-nav="1"]', 'header[data-testid="chatlist-header-rail"]', '[data-testid="navbar-rail"]', '[data-testid="chatlist-nav"]', '#app nav', '[data-wa-role="nav-rail"]'] },
   { key: 'sidebar', label: 'Chat Sidebar', critical: true, candidates: ['#side', '[data-testid="chatlist-panel"]', 'aside'] },
   { key: 'chatListHeader', label: 'Sidebar Header', critical: false, candidates: ['#side > header', '[data-testid="chatlist-header"]', '#side header'] },
   { key: 'chatList', label: 'Chat List', critical: false, candidates: ['#pane-side', '[data-testid="chat-list"]', '[aria-label="Chat list"]'] },
@@ -137,11 +137,73 @@ export class SelectorRegistry {
     return spec.candidates[0];
   }
 
+  tagStructuralRegions(): { navRail: Element | null; emptyStage: Element | null } {
+    const sideEl = this.query('sidebar');
+    const mainEl = this.query('main');
+
+    // 1. Structurally tag the leftmost vertical icon rail (44-88px wide, tall, directly left of #side)
+    let navCandidate: Element | null =
+      document.querySelector('header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav');
+    if (!navCandidate && sideEl) {
+      const sideRect = sideEl.getBoundingClientRect();
+      const appEl = document.querySelector('#app') || document.body;
+      let best: { el: Element; score: number } | null = null;
+      appEl.querySelectorAll('header, nav, div, aside').forEach((el) => {
+        if (el === sideEl || el.contains(sideEl) || sideEl.contains(el)) return;
+        const r = el.getBoundingClientRect();
+        if (r.width >= 40 && r.width <= 96 && r.height >= Math.max(260, window.innerHeight * 0.55) && r.right <= sideRect.left + 8 && r.left <= 24) {
+          const tagBonus = el.tagName === 'HEADER' || el.tagName === 'NAV' ? 20 : 0;
+          const score = r.height - Math.abs(r.width - 64) * 2 + tagBonus;
+          if (!best || score > best.score) best = { el, score };
+        }
+      });
+      if (best) navCandidate = (best as { el: Element; score: number }).el;
+    }
+    document.querySelectorAll('[data-wa-studio-nav="1"]').forEach((el) => {
+      if (el !== navCandidate) el.removeAttribute('data-wa-studio-nav');
+    });
+    if (navCandidate) navCandidate.setAttribute('data-wa-studio-nav', '1');
+
+    // 2. When no chat is open (#main absent), tag the welcome/empty center stage beside #side
+    let emptyCandidate: Element | null = null;
+    if (!mainEl && sideEl) {
+      const sideRect = sideEl.getBoundingClientRect();
+      const parent = sideEl.parentElement;
+      if (parent) {
+        let bestW = 0;
+        for (const sib of Array.from(parent.children)) {
+          if (sib === sideEl || sib === navCandidate || sib.contains(sideEl)) continue;
+          // Never misclassify a renamed/broken <main> chat pane (or any pane with a compose box/messages) as the welcome screen!
+          if (
+            sib.tagName === 'MAIN' ||
+            sib.querySelector('footer, [contenteditable="true"], .message-in, .message-out, [data-msg-dir]')
+          ) {
+            continue;
+          }
+          const r = sib.getBoundingClientRect();
+          if (r.left >= sideRect.right - 12 && r.width >= 200 && r.height >= 260 && r.width > bestW) {
+            bestW = r.width;
+            emptyCandidate = sib;
+          }
+        }
+      }
+    }
+    document.querySelectorAll('[data-wa-studio-empty="1"]').forEach((el) => {
+      if (el !== emptyCandidate) el.removeAttribute('data-wa-studio-empty');
+    });
+    if (emptyCandidate) emptyCandidate.setAttribute('data-wa-studio-empty', '1');
+
+    return { navRail: navCandidate, emptyStage: emptyCandidate };
+  }
+
   probe(): SelectorReport {
+    this.tagStructuralRegions();
     const regions: RegionProbeResult[] = [];
     let totalScore = 0;
     let criticalScore = 0;
     let criticalCount = 0;
+    const hasOpenChat = Boolean(this.query('main'));
+    const isWelcomeScreen = !hasOpenChat && Boolean(document.querySelector('[data-wa-studio-empty="1"]'));
 
     for (const spec of REGION_SPECS) {
       const override = this.overrides[spec.key];
@@ -166,7 +228,9 @@ export class SelectorRegistry {
 
       const confidence = matchedSel ? Number(rankBonus.toFixed(2)) : 0;
       totalScore += confidence;
-      if (spec.critical) {
+      // Don't trigger Safe Mode on WhatsApp's welcome screen where #main isn't mounted yet
+      const isActiveCritical = spec.critical && (!isWelcomeScreen || spec.key === 'app' || spec.key === 'sidebar');
+      if (isActiveCritical) {
         criticalScore += confidence;
         criticalCount++;
       }
@@ -184,7 +248,7 @@ export class SelectorRegistry {
 
     const overallConfidence = Number((totalScore / Math.max(1, REGION_SPECS.length)).toFixed(2));
     const criticalConfidence = Number((criticalScore / Math.max(1, criticalCount)).toFixed(2));
-    const safeMode = criticalConfidence < 0.45;
+    const safeMode = criticalCount > 0 && criticalConfidence < 0.45;
 
     this.lastReport = {
       overallConfidence,
