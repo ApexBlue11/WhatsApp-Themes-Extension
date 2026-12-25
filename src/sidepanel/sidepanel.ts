@@ -95,11 +95,20 @@ async function commitAndSync(immediate = false): Promise<void> {
   }, 220);
 }
 
-// Chunked binary transfer from Side Panel (chrome-extension://) -> WA Web tab's OPFS/IDB vault
+// Compact base64 chunked transfer from Side Panel -> WA Web tab OPFS/IDB vault (~4x smaller JSON than number[])
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
 async function uploadFileToWaVault(file: File): Promise<MediaMeta | null> {
   const kind: 'image' | 'video' = file.type.startsWith('video/') ? 'video' : 'image';
   const buf = new Uint8Array(await file.arrayBuffer());
-  const chunkSize = 196 * 1024;
+  const chunkSize = 256 * 1024;
   const totalChunks = Math.max(1, Math.ceil(buf.length / chunkSize));
   const uploadId = makeId('upl');
 
@@ -114,8 +123,8 @@ async function uploadFileToWaVault(file: File): Promise<MediaMeta | null> {
   if (!begin?.ok) return null;
 
   for (let i = 0; i < totalChunks; i++) {
-    const slice = Array.from(buf.subarray(i * chunkSize, (i + 1) * chunkSize));
-    const ok = await sendToWa({ type: 'UPLOAD_CHUNK', uploadId, index: i, bytes: slice });
+    const b64 = bytesToBase64(buf.subarray(i * chunkSize, (i + 1) * chunkSize));
+    const ok = await sendToWa({ type: 'UPLOAD_CHUNK', uploadId, index: i, bytes: b64 });
     if (!ok?.ok) return null;
   }
   const done = await sendToWa({ type: 'UPLOAD_COMMIT', uploadId });
@@ -130,6 +139,7 @@ function makeSliderRow(
   step: number,
   fmt: (v: number) => string,
   onChange: (v: number) => void,
+  ctrlKey?: string,
 ): HTMLDivElement {
   const row = document.createElement('div');
   row.className = 'row';
@@ -141,6 +151,7 @@ function makeSliderRow(
   input.max = String(max);
   input.step = String(step);
   input.value = String(value);
+  if (ctrlKey) input.dataset.ctrl = ctrlKey;
   const val = document.createElement('span');
   val.className = 'val';
   val.textContent = fmt(value);
@@ -153,7 +164,7 @@ function makeSliderRow(
   return row;
 }
 
-function makeColorRow(label: string, value: string, onChange: (v: string) => void): HTMLDivElement {
+function makeColorRow(label: string, value: string, onChange: (v: string) => void, ctrlKey?: string): HTMLDivElement {
   const row = document.createElement('div');
   row.className = 'row';
   const lbl = document.createElement('label');
@@ -167,6 +178,7 @@ function makeColorRow(label: string, value: string, onChange: (v: string) => voi
   const input = document.createElement('input');
   input.type = 'color';
   input.value = value;
+  if (ctrlKey) input.dataset.ctrl = ctrlKey;
   input.oninput = () => {
     hex.textContent = input.value;
     onChange(input.value);
@@ -176,7 +188,7 @@ function makeColorRow(label: string, value: string, onChange: (v: string) => voi
   return row;
 }
 
-function makeCheckRow(label: string, checked: boolean, onChange: (v: boolean) => void): HTMLDivElement {
+function makeCheckRow(label: string, checked: boolean, onChange: (v: boolean) => void, ctrlKey?: string): HTMLDivElement {
   const row = document.createElement('div');
   row.className = 'row';
   const lbl = document.createElement('label');
@@ -185,6 +197,7 @@ function makeCheckRow(label: string, checked: boolean, onChange: (v: boolean) =>
   cb.type = 'checkbox';
   cb.checked = checked;
   cb.style.accentColor = '#38d9a9';
+  if (ctrlKey) cb.dataset.ctrl = ctrlKey;
   cb.onchange = () => onChange(cb.checked);
   row.append(lbl, cb);
   return row;
@@ -288,6 +301,11 @@ function renderStylePane(): void {
   // Auto-generated Glass Surfaces & Bubbles/Feel controls directly from declarative CONTROL_SCHEMA
   const patchTok = (k: keyof ThemeTokens, v: string | number | boolean) => {
     (state.tokens as unknown as Record<string, unknown>)[k] = v;
+    // Manual slider/color tweak exits active Scene preset so presets never silently overwrite user edits!
+    if (state.scenes.activeScene !== 'manual' || state.scenes.autoTimeOfDay) {
+      state.scenes.activeScene = 'manual';
+      state.scenes.autoTimeOfDay = false;
+    }
     void commitAndSync(false);
   };
   const renderSchemaGroup = (group: 'surface' | 'bubble', title: string) => {
@@ -297,17 +315,18 @@ function renderStylePane(): void {
     card.innerHTML = `<div class="card-title">${title}</div>`;
     for (const ctrl of CONTROL_SCHEMA.filter((c) => c.group === group)) {
       const cur = state.tokens[ctrl.key];
+      const keyAttr = `token.${ctrl.key}`;
       if (ctrl.type === 'color') {
-        card.appendChild(makeColorRow(ctrl.label, String(cur), (v) => patchTok(ctrl.key, v)));
+        card.appendChild(makeColorRow(ctrl.label, String(cur), (v) => patchTok(ctrl.key, v), keyAttr));
       } else if (ctrl.type === 'boolean') {
-        card.appendChild(makeCheckRow(ctrl.label, Boolean(cur), (v) => patchTok(ctrl.key, v)));
+        card.appendChild(makeCheckRow(ctrl.label, Boolean(cur), (v) => patchTok(ctrl.key, v), keyAttr));
       } else {
         const fmt = (v: number) =>
           ctrl.unit === '%' ? `${Math.round(v * 100)}%`
             : ctrl.unit === 'px' ? `${v}px`
             : ctrl.unit === 'x' ? `${v.toFixed(2)}x`
             : v.toFixed(2);
-        card.appendChild(makeSliderRow(ctrl.label, Number(cur), ctrl.min!, ctrl.max!, ctrl.step!, fmt, (v) => patchTok(ctrl.key, v)));
+        card.appendChild(makeSliderRow(ctrl.label, Number(cur), ctrl.min!, ctrl.max!, ctrl.step!, fmt, (v) => patchTok(ctrl.key, v), keyAttr));
       }
     }
     return card;
@@ -326,6 +345,7 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
   modeRow.className = 'row';
   modeRow.innerHTML = '<label>Mode</label>';
   const modeSel = document.createElement('select');
+  modeSel.dataset.ctrl = `media.${surface}.mode`;
   for (const m of ['none', 'image', 'video', 'slideshow'] as const) {
     const o = document.createElement('option');
     o.value = m; o.textContent = m; o.selected = cfg.mode === m;
@@ -341,7 +361,14 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
 
   const handleBatchUpload = async (rawFiles: File[]) => {
     const files = rawFiles.filter((f) => f.type.startsWith('image/') || f.type.startsWith('video/'));
-    if (!files.length) return;
+    if (!files.length) {
+      setStatus('No supported image/video files selected.');
+      return;
+    }
+    if (connState !== 'connected') {
+      setStatus('Open & reload web.whatsapp.com before uploading wallpapers.');
+      return;
+    }
     setStatus(`Uploading ${files.length} file(s) into OPFS/IDB vault…`);
     const ids: string[] = [];
     let firstVid: string | null = null;
@@ -352,7 +379,12 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
         else ids.push(meta.id);
       }
     }
-    if (firstVid && files.length === 1) {
+    const storedCount = ids.length + (firstVid ? 1 : 0);
+    if (storedCount === 0) {
+      setStatus('Upload failed — reload web.whatsapp.com and try again.');
+      return;
+    }
+    if (firstVid && ids.length === 0) {
       cfg.mode = 'video';
       cfg.videoId = firstVid;
     } else if (ids.length === 1) {
@@ -364,13 +396,14 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
     }
     await commitAndSync(true);
     renderMediaPane();
-    setStatus(`Stored ${ids.length + (firstVid ? 1 : 0)} binary asset(s) in vault.`);
+    setStatus(`Stored ${storedCount} asset(s) to ${surface} surface.`);
   };
 
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
   fileInput.multiple = true;
   fileInput.accept = 'image/*,video/*';
+  fileInput.dataset.filePicker = surface;
   fileInput.style.display = 'none';
   fileInput.onchange = () => { void handleBatchUpload(Array.from(fileInput.files || [])); };
 
@@ -400,6 +433,7 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
   fitRow.className = 'row';
   fitRow.innerHTML = '<label>Fit mode</label>';
   const fitSel = document.createElement('select');
+  fitSel.dataset.ctrl = `media.${surface}.fit`;
   for (const [val, txt] of [['auto-trim', 'Smart Auto-Trim'], ['cover', 'Full-Bleed Cover']] as const) {
     const o = document.createElement('option');
     o.value = val; o.textContent = txt; o.selected = cfg.fit === val;
@@ -410,14 +444,14 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
   card.appendChild(fitRow);
 
   card.append(
-    makeSliderRow('Zoom', cfg.zoom, 100, 200, 2, (v) => `${v}%`, (v) => { cfg.zoom = v; void commitAndSync(false); }),
-    makeSliderRow('Dim', cfg.dim, 0, 0.85, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => { cfg.dim = v; void commitAndSync(false); }),
-    makeSliderRow('Blur', cfg.blur, 0, 24, 1, (v) => `${v}px`, (v) => { cfg.blur = v; void commitAndSync(false); }),
-    makeSliderRow('Interval (s)', cfg.intervalSec, 2, 120, 1, (v) => `${v}s`, (v) => { cfg.intervalSec = v; void commitAndSync(false); }),
-    makeSliderRow('Crossfade (ms)', cfg.transitionMs, 0, 2500, 50, (v) => `${v}`, (v) => { cfg.transitionMs = v; void commitAndSync(false); }),
-    makeCheckRow('Shuffle slides', cfg.shuffle, (v) => { cfg.shuffle = v; void commitAndSync(true); }),
-    makeCheckRow('Blur overscan', cfg.blurOverscan, (v) => { cfg.blurOverscan = v; void commitAndSync(true); }),
-    makeCheckRow('Pause when hidden', cfg.pauseWhenHidden, (v) => { cfg.pauseWhenHidden = v; void commitAndSync(true); }),
+    makeSliderRow('Zoom', cfg.zoom, 100, 200, 2, (v) => `${v}%`, (v) => { cfg.zoom = v; void commitAndSync(false); }, `media.${surface}.zoom`),
+    makeSliderRow('Dim', cfg.dim, 0, 0.85, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => { cfg.dim = v; void commitAndSync(false); }, `media.${surface}.dim`),
+    makeSliderRow('Blur', cfg.blur, 0, 24, 1, (v) => `${v}px`, (v) => { cfg.blur = v; void commitAndSync(false); }, `media.${surface}.blur`),
+    makeSliderRow('Interval (s)', cfg.intervalSec, 2, 120, 1, (v) => `${v}s`, (v) => { cfg.intervalSec = v; void commitAndSync(false); }, `media.${surface}.intervalSec`),
+    makeSliderRow('Crossfade (ms)', cfg.transitionMs, 0, 2500, 50, (v) => `${v}`, (v) => { cfg.transitionMs = v; void commitAndSync(false); }, `media.${surface}.transitionMs`),
+    makeCheckRow('Shuffle slides', cfg.shuffle, (v) => { cfg.shuffle = v; void commitAndSync(true); }, `media.${surface}.shuffle`),
+    makeCheckRow('Blur overscan', cfg.blurOverscan, (v) => { cfg.blurOverscan = v; void commitAndSync(true); }, `media.${surface}.blurOverscan`),
+    makeCheckRow('Pause when hidden', cfg.pauseWhenHidden, (v) => { cfg.pauseWhenHidden = v; void commitAndSync(true); }, `media.${surface}.pauseWhenHidden`),
   );
 
   const btnRow = document.createElement('div');
@@ -441,6 +475,22 @@ function buildMediaSurfaceCard(surface: 'chat' | 'sidebar', title: string): HTML
 function renderMediaPane(): void {
   const el = document.getElementById('pane-media')!;
   el.innerHTML = '';
+  const chat = diag?.chat as { id?: string; displayName?: string } | undefined;
+  if (chat?.id && state.chats[chat.id]?.media) {
+    const warn = document.createElement('div');
+    warn.className = 'rule-item';
+    warn.innerHTML = `<div class="muted" style="color:#fbbf24;">This chat (${escHtml(chat.displayName || chat.id)}) has its own wallpaper override.</div>`;
+    const clr = document.createElement('button');
+    clr.className = 'chip-btn';
+    clr.textContent = 'Reset This Chat Wallpaper to Global';
+    clr.onclick = async () => {
+      await sendToWa({ type: 'SET_CHAT_OVERRIDE', chatId: chat.id, override: { media: null } });
+      await refreshDiag();
+      renderMediaPane();
+    };
+    warn.appendChild(clr);
+    el.appendChild(warn);
+  }
   el.appendChild(buildMediaSurfaceCard('chat', 'Chat Background / Video / Slideshow'));
   el.appendChild(buildMediaSurfaceCard('sidebar', 'Sidebar Background / Slideshow'));
 
@@ -455,6 +505,26 @@ function renderMediaPane(): void {
       const row = document.createElement('div');
       row.className = 'media-item';
       row.innerHTML = `<span>${m.kind === 'video' ? '🎬' : '🖼'} ${escHtml(m.name)} (${formatBytes(m.size)} · ${m.storage.toUpperCase()})</span>`;
+      const useChat = document.createElement('button');
+      useChat.className = 'chip-btn';
+      useChat.style.padding = '2px 5px';
+      useChat.textContent = 'Chat';
+      useChat.title = 'Apply to Chat Background';
+      useChat.onclick = () => {
+        if (m.kind === 'video') { state.media.chat.mode = 'video'; state.media.chat.videoId = m.id; }
+        else { state.media.chat.mode = 'image'; state.media.chat.mediaId = m.id; }
+        void commitAndSync(true).then(() => renderMediaPane());
+      };
+      const useSide = document.createElement('button');
+      useSide.className = 'chip-btn';
+      useSide.style.padding = '2px 5px';
+      useSide.textContent = 'Side';
+      useSide.title = 'Apply to Sidebar Background';
+      useSide.onclick = () => {
+        if (m.kind === 'video') { state.media.sidebar.mode = 'video'; state.media.sidebar.videoId = m.id; }
+        else { state.media.sidebar.mode = 'image'; state.media.sidebar.mediaId = m.id; }
+        void commitAndSync(true).then(() => renderMediaPane());
+      };
       const del = document.createElement('button');
       del.className = 'btn-danger';
       del.style.padding = '2px 6px';
@@ -464,7 +534,7 @@ function renderMediaPane(): void {
         await refreshDiag();
         renderMediaPane();
       };
-      row.appendChild(del);
+      row.append(useChat, useSide, del);
       vCard.appendChild(row);
     }
   }
@@ -532,18 +602,18 @@ function renderFxPane(): void {
   fxCard.appendChild(chatFxRow);
 
   fxCard.append(
-    makeSliderRow('Density', state.fx.density, 0.2, 2.0, 0.1, (v) => `${v.toFixed(1)}×`, (v) => { state.fx.density = v; void commitAndSync(false); }),
-    makeSliderRow('Speed', state.fx.speed, 0.3, 2.2, 0.1, (v) => `${v.toFixed(1)}×`, (v) => { state.fx.speed = v; void commitAndSync(false); }),
-    makeSliderRow('FPS cap', state.fx.fpsCap, 15, 60, 5, (v) => `${v}`, (v) => { state.fx.fpsCap = v; void commitAndSync(false); }),
-    makeSliderRow('Cap / frost pile-up', state.fx.capAccumulation, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.fx.capAccumulation = v; void commitAndSync(false); }),
-    makeSliderRow('Shed / drip rate', state.fx.dripChance, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.fx.dripChance = v; void commitAndSync(false); }),
-    makeCheckRow('Auto-match FX to wallpaper', state.fx.autoMatchWallpaper, (v) => { state.fx.autoMatchWallpaper = v; void commitAndSync(true); }),
-    makeCheckRow('Compose bar edge FX', state.fx.composeAtmosphere, (v) => { state.fx.composeAtmosphere = v; void commitAndSync(true); }),
-    makeCheckRow('Off-thread Worker', state.fx.preferWorker, (v) => { state.fx.preferWorker = v; void commitAndSync(true); }),
-    makeCheckRow('Keyword bursts', state.fx.keywordBursts, (v) => { state.fx.keywordBursts = v; void commitAndSync(true); }),
-    makeCheckRow('Enter send pulse', state.fx.enterPulse, (v) => { state.fx.enterPulse = v; void commitAndSync(true); }),
-    makeCheckRow('Typing wave dots', state.fx.typingWave, (v) => { state.fx.typingWave = v; void commitAndSync(true); }),
-    makeCheckRow('Chat enter anim', state.fx.chatEnterAnim, (v) => { state.fx.chatEnterAnim = v; void commitAndSync(true); }),
+    makeSliderRow('Density', state.fx.density, 0.2, 2.0, 0.1, (v) => `${v.toFixed(1)}×`, (v) => { state.fx.density = v; void commitAndSync(false); }, 'fx.density'),
+    makeSliderRow('Speed', state.fx.speed, 0.3, 2.2, 0.1, (v) => `${v.toFixed(1)}×`, (v) => { state.fx.speed = v; void commitAndSync(false); }, 'fx.speed'),
+    makeSliderRow('FPS cap', state.fx.fpsCap, 15, 60, 5, (v) => `${v}`, (v) => { state.fx.fpsCap = v; void commitAndSync(false); }, 'fx.fpsCap'),
+    makeSliderRow('Cap / frost pile-up', state.fx.capAccumulation, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.fx.capAccumulation = v; void commitAndSync(false); }, 'fx.capAccumulation'),
+    makeSliderRow('Shed / drip rate', state.fx.dripChance, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.fx.dripChance = v; void commitAndSync(false); }, 'fx.dripChance'),
+    makeCheckRow('Auto-match FX to wallpaper', state.fx.autoMatchWallpaper, (v) => { state.fx.autoMatchWallpaper = v; void commitAndSync(true); }, 'fx.autoMatchWallpaper'),
+    makeCheckRow('Compose bar edge FX', state.fx.composeAtmosphere, (v) => { state.fx.composeAtmosphere = v; void commitAndSync(true); }, 'fx.composeAtmosphere'),
+    makeCheckRow('Off-thread Worker', state.fx.preferWorker, (v) => { state.fx.preferWorker = v; void commitAndSync(true); }, 'fx.preferWorker'),
+    makeCheckRow('Keyword bursts', state.fx.keywordBursts, (v) => { state.fx.keywordBursts = v; void commitAndSync(true); }, 'fx.keywordBursts'),
+    makeCheckRow('Enter send pulse', state.fx.enterPulse, (v) => { state.fx.enterPulse = v; void commitAndSync(true); }, 'fx.enterPulse'),
+    makeCheckRow('Typing wave dots', state.fx.typingWave, (v) => { state.fx.typingWave = v; void commitAndSync(true); }, 'fx.typingWave'),
+    makeCheckRow('Chat enter anim', state.fx.chatEnterAnim, (v) => { state.fx.chatEnterAnim = v; void commitAndSync(true); }, 'fx.chatEnterAnim'),
   );
   const rotRow = document.createElement('div');
   rotRow.className = 'row';
@@ -593,8 +663,8 @@ function renderFxPane(): void {
   }
   audCard.appendChild(ag);
   audCard.append(
-    makeSliderRow('Volume', state.audio.volume, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.audio.volume = v; void commitAndSync(false); }),
-    makeCheckRow('Auto-duck on voice notes', state.audio.autoDuck, (v) => { state.audio.autoDuck = v; void commitAndSync(true); }),
+    makeSliderRow('Volume', state.audio.volume, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.audio.volume = v; void commitAndSync(false); }, 'audio.volume'),
+    makeCheckRow('Auto-duck on voice notes', state.audio.autoDuck, (v) => { state.audio.autoDuck = v; void commitAndSync(true); }, 'audio.autoDuck'),
   );
   el.appendChild(audCard);
 }
@@ -1035,9 +1105,24 @@ async function init(): Promise<void> {
     }
   });
 
+  // Flush any debounced slider changes before Side Panel closes or hides
+  const flushOnClose = () => {
+    if (persistTimer || previewTimer) {
+      flushTimers();
+      void sendToWa({ type: 'SET_STATE', state, scope: 'all', recordHistory: true });
+      void chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
+    }
+  };
+  window.addEventListener('pagehide', flushOnClose);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushOnClose();
+  });
+
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[STORAGE_KEYS.STATE]?.newValue) {
-      state = sanitizeState(changes[STORAGE_KEYS.STATE].newValue);
+    const incoming = changes[STORAGE_KEYS.STATE]?.newValue as Partial<StudioState> | undefined;
+    if (area === 'local' && incoming && !persistTimer && !previewTimer) {
+      if (typeof incoming.updatedAt === 'number' && incoming.updatedAt === state.updatedAt) return;
+      state = sanitizeState(incoming);
       renderHeader();
     }
   });

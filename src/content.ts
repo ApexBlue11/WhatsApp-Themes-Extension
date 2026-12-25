@@ -14,7 +14,7 @@ import { fxEngine } from './core/fx-engine';
 import { ChatIdentity, resolveChatIdentityFromMain } from './core/identity';
 import { MediaCompositor } from './core/media';
 import { SCENE_PRESETS, fetchLocalWeatherFx, mapWmoCodeToFx } from './core/scenes';
-import { selectors } from './core/selectors';
+import { selectors, tagMessageBubbles } from './core/selectors';
 import { vault } from './core/storage';
 import { store } from './core/store';
 import { collectTelemetry } from './core/telemetry';
@@ -30,6 +30,9 @@ let autoRotateTimer: ReturnType<typeof setInterval> | null = null;
 let lastAutoRotateMs = 0;
 let pendingPointer = { x: 0.5, y: 0.5, clientX: 0, clientY: 0, target: null as Element | null };
 let lastRenderReport: ReturnType<typeof selectors.probe> | null = null;
+let sidebarHostObs: ResizeObserver | null = null;
+let lastSidebarHostMode: 'exact' | 'bounded' = 'exact';
+let lastBubbleTagCount = 0;
 
 function isVisible(): boolean {
   if (forcedHidden !== null) return !forcedHidden;
@@ -54,7 +57,13 @@ const overlay = new UiOverlayManager({
   getSnapshotA: () => store.getSnapshotA(),
   getCommands: () => buildCommands(),
   onTokenPatch: (patch) => {
-    store.commit((d) => { d.tokens = { ...d.tokens, ...patch }; }, { scope: 'style' });
+    store.commit((d) => {
+      d.tokens = { ...d.tokens, ...patch };
+      if (d.scenes.activeScene !== 'manual' || d.scenes.autoTimeOfDay) {
+        d.scenes.activeScene = 'manual';
+        d.scenes.autoTimeOfDay = false;
+      }
+    }, { scope: 'style' });
   },
   onSelectorOverride: (regionKey, selector) => {
     store.commit((d) => { d.selectorOverrides[regionKey] = selector; }, { scope: 'all', immediatePersist: true });
@@ -216,19 +225,48 @@ function tagNativeDoodleLayers(mainEl: HTMLElement | null): void {
     if (
       el.classList.contains('wa-studio-media-layer') ||
       el.classList.contains('wa-studio-media-stage') ||
-      el.closest('.wa-studio-media-layer, header, footer, .message-in, .message-out, [data-msg-dir]')
+      el.classList.contains('wa-studio-fx-canvas') ||
+      el.closest('.wa-studio-media-layer, .wa-studio-fx-canvas, header, footer, [data-wa-studio-bubble], .message-in, .message-out, [data-msg-dir]')
     ) return;
     const r = el.getBoundingClientRect();
     if (r.width < mr.width * 0.65 || r.height < mr.height * 0.55) return;
     const cs = getComputedStyle(el);
-    if (
-      (cs.backgroundImage && cs.backgroundImage.includes('url(')) ||
+    const hasBgImg =
+      (cs.backgroundImage && (cs.backgroundImage.includes('url(') || cs.backgroundImage.includes('gradient('))) ||
       (cs.maskImage && cs.maskImage.includes('url(')) ||
-      (cs.webkitMaskImage && cs.webkitMaskImage.includes('url('))
-    ) {
+      (cs.webkitMaskImage && cs.webkitMaskImage.includes('url('));
+    const bgMatch = cs.backgroundColor.match(/rgba?\(\s*\d+,\s*\d+,\s*\d+(?:,\s*([0-9.]+))?\s*\)/);
+    const bgAlpha = bgMatch ? (bgMatch[1] === undefined ? 1 : Number(bgMatch[1])) : 0;
+    const hasOpaqueBg = bgAlpha > 0.08;
+    if (!hasBgImg && !hasOpaqueBg) return;
+
+    const wrapsContent = Boolean(
+      el.querySelector('.message-in, .message-out, [data-id], [data-testid="msg-container"], [contenteditable="true"], header, footer, span[dir], [data-wa-studio-bubble]'),
+    );
+    if (!wrapsContent && hasBgImg) {
       el.setAttribute('data-wa-studio-doodle', '1');
+    } else {
+      el.setAttribute('data-wa-studio-backdrop', '1');
     }
   });
+}
+
+function syncSidebarMediaBounds(container: HTMLElement | null, mode: 'exact' | 'bounded', sideEl: HTMLElement | null, navEl: HTMLElement | null, focusMode: boolean): void {
+  if (!container || mode === 'exact' || !sideEl) {
+    media.sidebar.setBounds(null);
+    return;
+  }
+  const cRect = container.getBoundingClientRect();
+  if (focusMode) {
+    const nRect = navEl?.isConnected ? navEl.getBoundingClientRect() : null;
+    media.sidebar.setBounds(nRect ? { left: nRect.left - cRect.left, width: nRect.width } : { left: 0, width: 0 });
+    return;
+  }
+  const sRect = sideEl.getBoundingClientRect();
+  const nRect = navEl?.isConnected ? navEl.getBoundingClientRect() : null;
+  const leftEdge = nRect ? Math.min(nRect.left, sRect.left) : sRect.left;
+  const rightEdge = Math.max(sRect.right, nRect ? nRect.right : 0);
+  media.sidebar.setBounds({ left: leftEdge - cRect.left, width: Math.max(0, rightEdge - leftEdge) });
 }
 
 function syncAutoRotateTimer(): void {
@@ -262,13 +300,41 @@ function renderAll(_scope: DiffScope = 'all'): void {
     themeCompiler.apply(st, effective);
 
     const mainEl = selectors.query('main') as HTMLElement | null;
-    if (st.enabled && mainEl) tagNativeDoodleLayers(mainEl);
+    if (st.enabled && mainEl) {
+      lastBubbleTagCount = tagMessageBubbles(mainEl);
+      tagNativeDoodleLayers(mainEl);
+      themeCompiler.syncInlineBubbleStyles(effective.tokens, true);
+    } else if (!st.enabled) {
+      themeCompiler.syncInlineBubbleStyles(effective.tokens, false);
+    }
     const stageEl = mainEl || (emptyStage as HTMLElement | null);
     const sideEl = selectors.query('sidebar') as HTMLElement | null;
     const vis = isVisible();
 
     media.chat.applyConfig(stageEl, effective.chatMedia, st.enabled, vis);
-    media.sidebar.applyConfig(sideEl, effective.sidebarMedia, st.enabled, vis);
+
+    // Mount sidebar wallpaper in the shared [navRail + #side] container so translucent nav bar reveals it seamlessly!
+    const sbTarget = selectors.findSidebarWallpaperTarget(sideEl);
+    lastSidebarHostMode = sbTarget.mode;
+    document.querySelectorAll('[data-wa-studio-side-host="1"]').forEach((el) => {
+      if (el !== sbTarget.container) el.removeAttribute('data-wa-studio-side-host');
+    });
+    if (sbTarget.container && st.enabled && effective.sidebarMedia.mode !== 'none') {
+      sbTarget.container.setAttribute('data-wa-studio-side-host', '1');
+    }
+    syncSidebarMediaBounds(sbTarget.container, sbTarget.mode, sideEl, sbTarget.navRail, st.ux.focusMode);
+    media.sidebar.applyConfig(sbTarget.container, effective.sidebarMedia, st.enabled, vis);
+    if (typeof ResizeObserver !== 'undefined') {
+      sidebarHostObs?.disconnect();
+      if (sbTarget.container && sideEl && effective.sidebarMedia.mode !== 'none') {
+        sidebarHostObs = new ResizeObserver(() => {
+          syncSidebarMediaBounds(sbTarget.container, sbTarget.mode, sideEl, sbTarget.navRail, store.getState().ux.focusMode);
+        });
+        sidebarHostObs.observe(sbTarget.container);
+        sidebarHostObs.observe(sideEl);
+        if (sbTarget.navRail) sidebarHostObs.observe(sbTarget.navRail);
+      }
+    }
 
     const chamPal = store.getChameleonPalette();
     const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
@@ -422,10 +488,21 @@ function bindPageEvents(): void {
     }
   }, true);
 
-  // Watch DOM changes for chat switches & newly added messages (caps attach directly inside bubbles!)
+  // Watch DOM changes for chat switches & newly added messages (skip self-mutations!)
   let domDebounce: ReturnType<typeof setTimeout> | null = null;
-  const obs = new MutationObserver(() => {
-    if (domDebounce) return;
+  const obs = new MutationObserver((mutations) => {
+    const relevant = mutations.some((m) => {
+      const t = m.target as Element | null;
+      if (t?.closest?.('.wa-studio-cap, .wa-studio-fx-frame, .wa-studio-fx-canvas, .wa-studio-media-layer, .was-toast, .was-popover, .was-palette')) {
+        return false;
+      }
+      if (m.type === 'childList') {
+        const nodes = [...Array.from(m.addedNodes), ...Array.from(m.removedNodes)];
+        return nodes.some((n) => !(n instanceof Element && (n.className?.toString?.().includes('wa-studio-') || n.className?.toString?.().includes('was-'))));
+      }
+      return true;
+    });
+    if (!relevant || domDebounce) return;
     domDebounce = setTimeout(() => {
       domDebounce = null;
       const nextId = resolveChatIdentityFromMain().id;
@@ -433,6 +510,12 @@ function bindPageEvents(): void {
       if (nextId !== lastChatId) {
         renderAll('all');
       } else if (store.getState().enabled) {
+        const mainEl = selectors.query('main') as HTMLElement | null;
+        if (mainEl) {
+          lastBubbleTagCount = tagMessageBubbles(mainEl);
+          tagNativeDoodleLayers(mainEl);
+          themeCompiler.syncInlineBubbleStyles(eff.tokens, true);
+        }
         const stNow = store.getState();
         const pal = store.getChameleonPalette();
         const fxA = stNow.chameleon.enabled && stNow.chameleon.tintFx && pal ? pal.accent : eff.tokens.accent;
@@ -491,6 +574,12 @@ async function handleRuntimeMessage(msg: Record<string, unknown>): Promise<unkno
       overlay: overlay.getStats(),
       telemetry: tel,
       mediaList: await vault.listMeta(),
+      domTags: {
+        sidebarHostMode: lastSidebarHostMode,
+        bubbleTagsCount: lastBubbleTagCount,
+        doodleLayersCount: document.querySelectorAll('[data-wa-studio-doodle="1"]').length,
+        backdropLayersCount: document.querySelectorAll('[data-wa-studio-backdrop="1"]').length,
+      },
     };
   }
 

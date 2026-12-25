@@ -374,10 +374,21 @@ export class BinaryVault {
     });
   }
 
-  appendUploadChunk(uploadId: string, index: number, bytes: number[] | Uint8Array): boolean {
+  appendUploadChunk(uploadId: string, index: number, bytes: string | number[] | Uint8Array): boolean {
     const s = this.uploadSessions.get(uploadId);
     if (!s || index < 0 || index >= s.totalChunks) return false;
-    s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (typeof bytes === 'string') {
+      try {
+        const bin = atob(bytes);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        s.chunks[index] = arr;
+      } catch {
+        return false;
+      }
+    } else {
+      s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    }
     return true;
   }
 

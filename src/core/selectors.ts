@@ -54,8 +54,8 @@ export const REGION_SPECS: RegionSpec[] = [
   { key: 'chatHeader', label: 'Chat Header', critical: true, candidates: ['#main > header', '[data-testid="conversation-header"]', '#main header'] },
   { key: 'chatTitle', label: 'Chat Title', critical: false, candidates: ['#main header [data-testid="conversation-info-header-chat-title"]', '#main header span[title]', '#main header h2', '#main header span[dir="auto"]'] },
   { key: 'msgContainer', label: 'Message Scroller', critical: true, candidates: ['#main [data-testid="conversation-panel-messages"]', '#main .copyable-area [role="application"]', '#main [data-scroll-area="messages"]', '#main [tabindex="-1"][role="region"]', '#main .copyable-area'] },
-  { key: 'msgIn', label: 'Incoming Bubbles', critical: false, candidates: ['#main .message-in', '#main [data-testid="msg-container"].message-in', '#main [data-msg-dir="in"]'] },
-  { key: 'msgOut', label: 'Outgoing Bubbles', critical: false, candidates: ['#main .message-out', '#main [data-testid="msg-container"].message-out', '#main [data-msg-dir="out"]'] },
+  { key: 'msgIn', label: 'Incoming Bubbles', critical: false, candidates: ['#main .message-in', '#main [data-wa-studio-bubble="in"]', '#main [data-testid="msg-container"].message-in', '#main [data-id^="false_"]', '#main [data-msg-dir="in"]'] },
+  { key: 'msgOut', label: 'Outgoing Bubbles', critical: false, candidates: ['#main .message-out', '#main [data-wa-studio-bubble="out"]', '#main [data-testid="msg-container"].message-out', '#main [data-id^="true_"]', '#main [data-msg-dir="out"]'] },
   { key: 'msgText', label: 'Message Text', critical: false, candidates: ['.selectable-text.copyable-text', '[data-testid="msg-text"]', '.message-text'] },
   { key: 'composeFooter', label: 'Compose Footer', critical: true, candidates: ['#main > footer', '[data-testid="compose-box"]', '#main footer'] },
   { key: 'composePill', label: 'Compose Capsule', critical: false, candidates: ['#main footer [data-testid="conversation-compose-box-input"]', '#main footer > div', '#main footer .lexical-rich-text-input'] },
@@ -141,28 +141,106 @@ export class SelectorRegistry {
     const sideEl = this.query('sidebar');
     const mainEl = this.query('main');
 
-    // 1. Structurally tag the leftmost vertical icon rail (44-88px wide, tall, directly left of #side)
+    // 1. Structurally tag the leftmost vertical icon rail AND lift to any single-child opaque column wrapper
     let navCandidate: Element | null =
       document.querySelector('header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav');
+    if (navCandidate) {
+      let col: Element = navCandidate;
+      while (
+        col.parentElement &&
+        col.parentElement !== document.body &&
+        col.parentElement !== document.documentElement &&
+        col.parentElement.id !== 'app' &&
+        col.parentElement.children.length === 1 &&
+        (!sideEl || !col.parentElement.contains(sideEl)) &&
+        (!mainEl || !col.parentElement.contains(mainEl))
+      ) {
+        const pr = col.parentElement.getBoundingClientRect();
+        if (pr.width > 120) break;
+        col = col.parentElement;
+      }
+      navCandidate = col;
+    }
     if (!navCandidate && sideEl) {
       const sideRect = sideEl.getBoundingClientRect();
       const appEl = document.querySelector('#app') || document.body;
       let best: { el: Element; score: number } | null = null;
       appEl.querySelectorAll('header, nav, div, aside').forEach((el) => {
         if (el === sideEl || el.contains(sideEl) || sideEl.contains(el)) return;
+        if (mainEl && (el === mainEl || el.contains(mainEl) || mainEl.contains(el))) return;
         const r = el.getBoundingClientRect();
-        if (r.width >= 40 && r.width <= 96 && r.height >= Math.max(260, window.innerHeight * 0.55) && r.right <= sideRect.left + 8 && r.left <= 24) {
+        if (
+          r.width >= 36 &&
+          r.width <= 112 &&
+          r.height >= Math.max(220, window.innerHeight * 0.5) &&
+          r.right <= sideRect.left + 16 &&
+          r.left <= Math.max(40, sideRect.left + 8)
+        ) {
           const tagBonus = el.tagName === 'HEADER' || el.tagName === 'NAV' ? 20 : 0;
-          const score = r.height - Math.abs(r.width - 64) * 2 + tagBonus;
+          const btnBonus = el.querySelectorAll('button, [role="button"]').length >= 2 ? 25 : 0;
+          const score = r.height - Math.abs(r.width - 64) * 2 + tagBonus + btnBonus;
           if (!best || score > best.score) best = { el, score };
         }
       });
-      if (best) navCandidate = (best as { el: Element; score: number }).el;
+      if (best) {
+        let col: Element = (best as { el: Element; score: number }).el;
+        while (
+          col.parentElement &&
+          col.parentElement !== document.body &&
+          col.parentElement !== document.documentElement &&
+          col.parentElement.id !== 'app' &&
+          col.parentElement.children.length === 1 &&
+          !col.parentElement.contains(sideEl) &&
+          col.parentElement.getBoundingClientRect().width <= 120
+        ) {
+          col = col.parentElement;
+        }
+        navCandidate = col;
+      }
     }
     document.querySelectorAll('[data-wa-studio-nav="1"]').forEach((el) => {
       if (el !== navCandidate) el.removeAttribute('data-wa-studio-nav');
     });
     if (navCandidate) navCandidate.setAttribute('data-wa-studio-nav', '1');
+
+    // 1b. Structurally tag "Get WhatsApp for Windows" promo banner so it never stays an opaque slab
+    let promoCandidate: Element | null = null;
+    if (sideEl) {
+      const paneSide = this.query('chatList');
+      const scopes = [sideEl, sideEl.parentElement, document.querySelector('#app')].filter(Boolean) as Element[];
+      for (const scope of scopes) {
+        if (promoCandidate) break;
+        const els = scope.querySelectorAll('a, button, [role="button"], span');
+        for (const el of els) {
+          if (paneSide && paneSide.contains(el)) continue;
+          if (mainEl && mainEl.contains(el)) continue;
+          if (navCandidate && navCandidate.contains(el)) continue;
+          const txt = (el.textContent || '').trim();
+          if (txt.length > 80 || !/^(Get|Download)\s+WhatsApp/i.test(txt)) continue;
+          let cur: Element | null = el;
+          const sideW = sideEl.getBoundingClientRect().width || 460;
+          while (cur && cur.parentElement) {
+            const p: Element = cur.parentElement;
+            if (p === sideEl) {
+              if (cur !== paneSide) promoCandidate = cur;
+              break;
+            }
+            const r = cur.getBoundingClientRect();
+            const pr = p.getBoundingClientRect();
+            if (pr.height > 120 && r.height > 28 && r.height <= 96 && r.width <= sideW + 48 && (!paneSide || !cur.contains(paneSide))) {
+              promoCandidate = cur;
+            }
+            if (p === document.body || p === document.documentElement) break;
+            cur = p;
+          }
+          if (promoCandidate) break;
+        }
+      }
+    }
+    document.querySelectorAll('[data-wa-studio-promo="1"]').forEach((el) => {
+      if (el !== promoCandidate) el.removeAttribute('data-wa-studio-promo');
+    });
+    if (promoCandidate) promoCandidate.setAttribute('data-wa-studio-promo', '1');
 
     // 2. When no chat is open (#main absent), tag the welcome/empty center stage beside #side
     let emptyCandidate: Element | null = null;
@@ -230,6 +308,37 @@ export class SelectorRegistry {
     }
 
     return { navRail: navCandidate, emptyStage: emptyCandidate };
+  }
+
+  // Shared host for sidebar wallpaper so ONE seamless wallpaper spans BOTH the left nav rail AND #side!
+  findSidebarWallpaperTarget(sideEl: HTMLElement | null): {
+    container: HTMLElement | null;
+    mode: 'exact' | 'bounded';
+    navRail: HTMLElement | null;
+  } {
+    if (!sideEl) return { container: null, mode: 'exact', navRail: null };
+    const navEl = document.querySelector('[data-wa-studio-nav="1"]') as HTMLElement | null;
+    const mainEl = this.query('main');
+
+    if (navEl && navEl !== sideEl && !sideEl.contains(navEl) && !navEl.contains(sideEl)) {
+      const anc = new Set<Element>();
+      let cur: Element | null = navEl;
+      while (cur) { anc.add(cur); cur = cur.parentElement; }
+      cur = sideEl;
+      let common: HTMLElement | null = null;
+      while (cur) {
+        if (anc.has(cur)) { common = cur as HTMLElement; break; }
+        cur = cur.parentElement;
+      }
+      if (common && common !== document.body && common !== document.documentElement) {
+        const cr = common.getBoundingClientRect();
+        const sr = sideEl.getBoundingClientRect();
+        const hasMain = Boolean(mainEl && common.contains(mainEl));
+        const mode: 'exact' | 'bounded' = !hasMain && cr.width > 0 && cr.width <= sr.width + 140 ? 'exact' : 'bounded';
+        return { container: common, mode, navRail: navEl };
+      }
+    }
+    return { container: sideEl, mode: 'exact', navRail: navEl };
   }
 
   probe(): SelectorReport {
@@ -321,6 +430,151 @@ export function buildRobustSelector(el: Element): string {
     cur = cur.parentElement;
   }
   return parts.join(' > ');
+}
+
+// Hash-free structural bubble detector & tagger (works across legacy WA Web & WDS 2025/2026 DOMs!)
+function isTransparentColor(bg: string): boolean {
+  if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return true;
+  const m = bg.match(/rgba\(\s*\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\s*\)/);
+  return Boolean(m && Number(m[1]) <= 0.04);
+}
+
+function findPaintedBubbleEl(msgEl: Element): HTMLElement | null {
+  // Prefer already-tagged direct bubble inside this message if still connected
+  const tagged = msgEl.querySelector(':scope > [data-wa-studio-bubble]') as HTMLElement | null;
+  if (tagged) return tagged;
+  if (msgEl.getAttribute('data-wa-studio-bubble')) return msgEl as HTMLElement;
+
+  // Classic direct child match: #main .message-in > div / .message-out > div / [data-msg-dir] > div
+  const isClassic =
+    msgEl.classList.contains('message-in') ||
+    msgEl.classList.contains('message-out') ||
+    msgEl.hasAttribute('data-msg-dir');
+
+  // Walk upward from message text node to locate the exact painted WA bubble card (ignoring quotes/buttons!)
+  const textNode = msgEl.querySelector('.copyable-text, [data-pre-plain-text], [data-testid="msg-text"], .selectable-text');
+  if (textNode) {
+    let cur: HTMLElement | null = textNode.parentElement;
+    let painted: HTMLElement | null = null;
+    while (cur && cur !== msgEl.parentElement) {
+      if (
+        !cur.closest('[data-testid="quoted-message"], .quoted-mention, .wa-studio-cap, .wa-studio-fx-frame') &&
+        !cur.matches('button, [role="button"], span[data-icon]')
+      ) {
+        const bg = getComputedStyle(cur).backgroundColor;
+        if (!isTransparentColor(bg)) {
+          painted = cur;
+        }
+      }
+      if (cur === msgEl) break;
+      cur = cur.parentElement;
+    }
+    if (painted) return painted;
+  }
+
+  // Fallback for image/sticker/voice bubbles without .selectable-text
+  const msgContainer = (msgEl.matches('[data-testid="msg-container"]')
+    ? msgEl
+    : msgEl.querySelector('[data-testid="msg-container"]')) as HTMLElement | null;
+  if (msgContainer) {
+    if (!isTransparentColor(getComputedStyle(msgContainer).backgroundColor)) return msgContainer;
+    const inner = Array.from(msgContainer.querySelectorAll('div')).find((d) => {
+      if (d.closest('[data-testid="quoted-message"], .wa-studio-cap')) return false;
+      const r = d.getBoundingClientRect();
+      return r.width >= 28 && r.height >= 20 && !isTransparentColor(getComputedStyle(d).backgroundColor);
+    }) as HTMLElement | undefined;
+    if (inner) return inner;
+    return msgContainer;
+  }
+
+  if (isClassic) {
+    const firstDiv = msgEl.querySelector(':scope > div') as HTMLElement | null;
+    if (firstDiv) return firstDiv;
+  }
+
+  // Last resort: widest direct non-transparent div child
+  const firstChild = msgEl.querySelector(':scope > div') as HTMLElement | null;
+  return firstChild || (msgEl as HTMLElement);
+}
+
+function detectBubbleDir(msgEl: Element, panelCenterX: number): 'in' | 'out' | null {
+  if (msgEl.classList.contains('message-out') || msgEl.getAttribute('data-msg-dir') === 'out') return 'out';
+  if (msgEl.classList.contains('message-in') || msgEl.getAttribute('data-msg-dir') === 'in') return 'in';
+
+  const dataId =
+    msgEl.getAttribute('data-id') ||
+    msgEl.closest('[data-id]')?.getAttribute('data-id') ||
+    msgEl.querySelector('[data-id]')?.getAttribute('data-id') ||
+    '';
+  if (dataId.startsWith('true_')) return 'out';
+  if (dataId.startsWith('false_')) return 'in';
+
+  if (
+    msgEl.querySelector('[data-testid="tail-out"], [data-icon="tail-out"], [data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-dblcheck-ack"], [data-icon="msg-time"]')
+  ) return 'out';
+  if (msgEl.querySelector('[data-testid="tail-in"], [data-icon="tail-in"]')) return 'in';
+
+  if (panelCenterX > 0) {
+    const r = msgEl.getBoundingClientRect();
+    if (r.width > 0) {
+      return r.left + r.width / 2 >= panelCenterX ? 'out' : 'in';
+    }
+  }
+  return null;
+}
+
+export function tagMessageBubbles(mainEl: HTMLElement | null): number {
+  if (!mainEl) return 0;
+  const pRect = mainEl.getBoundingClientRect();
+  const centerX = pRect.width > 0 ? pRect.left + pRect.width / 2 : 0;
+
+  const rawNodes = mainEl.querySelectorAll(
+    '.message-in, .message-out, [data-msg-dir="in"], [data-msg-dir="out"], [data-id^="false_"], [data-id^="true_"], [data-testid="msg-container"]',
+  );
+  const seenRoots = new Set<Element>();
+  const roots: Element[] = [];
+
+  rawNodes.forEach((node) => {
+    if (node.closest('.wa-studio-media-layer, header, footer, [data-testid="quoted-message"]')) return;
+    // Canonicalize to outermost message wrapper inside the row (prefer .message-in/.message-out/[data-msg-dir])
+    let root: Element =
+      node.closest('.message-in, .message-out, [data-msg-dir="in"], [data-msg-dir="out"]') ||
+      node.closest('[data-id^="false_"], [data-id^="true_"]') ||
+      node;
+    if (!mainEl.contains(root)) root = node;
+    if (seenRoots.has(root)) return;
+    seenRoots.add(root);
+    roots.push(root);
+  });
+
+  // Batch reads first to avoid layout thrashing on long chats
+  const plan: Array<{ root: Element; bubble: HTMLElement; dir: 'in' | 'out' }> = [];
+  for (const root of roots) {
+    const dir = detectBubbleDir(root, centerX);
+    if (!dir) continue;
+    const bubble = findPaintedBubbleEl(root);
+    if (!bubble || bubble.closest('.wa-studio-media-layer, header, footer')) continue;
+    plan.push({ root, bubble, dir });
+  }
+
+  for (const { root, bubble, dir } of plan) {
+    if (root.getAttribute('data-wa-studio-msg') !== dir) {
+      root.setAttribute('data-wa-studio-msg', dir);
+    }
+    if (bubble.getAttribute('data-wa-studio-bubble') !== dir) {
+      bubble.setAttribute('data-wa-studio-bubble', dir);
+    }
+    // Tag any intermediate wrappers between root and bubble (plus parent [role="row"]) so borders/bg strip cleanly
+    let w: Element | null = bubble.parentElement;
+    while (w && w !== mainEl) {
+      if (w.getAttribute('data-wa-studio-msg-wrap') !== '1') {
+        w.setAttribute('data-wa-studio-msg-wrap', '1');
+      }
+      if (w === root) break;
+      w = w.parentElement;
+    }
+  }
+  return plan.length;
 }
 
 export const selectors = new SelectorRegistry();

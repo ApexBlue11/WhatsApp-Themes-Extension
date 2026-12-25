@@ -281,12 +281,12 @@
       sidebar: { ...DEFAULT_MEDIA_SURFACE, slides: [] }
     },
     fx: {
-      mode: "aurora",
+      mode: "snow",
       sidebarMode: "auto",
       density: 1,
       speed: 1,
       fpsCap: 60,
-      capAccumulation: 0.75,
+      capAccumulation: 0.85,
       dripChance: 0.35,
       composeAtmosphere: true,
       keywordBursts: true,
@@ -478,7 +478,7 @@
         density: typeof fxRaw.density === "number" ? clamp(fxRaw.density, 0.2, 2) : 1,
         speed: typeof fxRaw.speed === "number" ? clamp(fxRaw.speed, 0.3, 2.2) : 1,
         fpsCap: typeof fxRaw.fpsCap === "number" ? clamp(fxRaw.fpsCap, 15, 60) : 60,
-        capAccumulation: typeof fxRaw.capAccumulation === "number" ? clamp(fxRaw.capAccumulation, 0, 1) : 0.75,
+        capAccumulation: typeof fxRaw.capAccumulation === "number" ? clamp(fxRaw.capAccumulation, 0, 1) : 0.85,
         dripChance: typeof fxRaw.dripChance === "number" ? clamp(fxRaw.dripChance, 0, 1) : 0.35,
         composeAtmosphere: typeof fxRaw.composeAtmosphere === "boolean" ? fxRaw.composeAtmosphere : true,
         keywordBursts: typeof fxRaw.keywordBursts === "boolean" ? fxRaw.keywordBursts : true,
@@ -830,7 +830,18 @@
     appendUploadChunk(uploadId, index, bytes) {
       const s = this.uploadSessions.get(uploadId);
       if (!s || index < 0 || index >= s.totalChunks) return false;
-      s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      if (typeof bytes === "string") {
+        try {
+          const bin = atob(bytes);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          s.chunks[index] = arr;
+        } catch {
+          return false;
+        }
+      } else {
+        s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      }
       return true;
     }
     async commitUpload(uploadId) {

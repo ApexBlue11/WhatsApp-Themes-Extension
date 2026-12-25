@@ -461,22 +461,37 @@ function sakuraBlossom(cx: number, cy: number, s: number, tint: string): string 
 function buildCapSvg(mode: FxMode, intensity: number, accentHex: string, wide = false): string {
   const id = wide ? 'cw' : 'cb';
   if (mode === 'snow') {
-    const h = 4 + intensity * 4.5;
-    const shadow = mixHex('#b8dcff', accentHex, 0.25);
+    const safeW = wide ? 420 : 120;
+    const svgH = wide ? 18 : 16;
+    const baseLine = svgH - 2;
+    const maxH = (wide ? 4.8 : 4.2) + intensity * (wide ? 8.2 : 7.0);
+    const step = wide ? 14 : 8;
+    const shadow = mixHex('#b6d4f8', accentHex, 0.2);
+    const pts: Array<{ x: number; crestY: number }> = [];
+    for (let x = 2; x <= safeW - 2; x += step) {
+      const u = (x - 2) / (safeW - 4);
+      const taper = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.38);
+      const lumps = 0.64 + 0.22 * Math.sin(x * 0.08 + 1.2) + 0.14 * Math.cos(x * 0.18 - 0.7);
+      const h = Math.min(svgH - 2.6, maxH * taper * Math.max(0.22, lumps));
+      pts.push({ x, crestY: Math.max(0.8, baseLine - h) });
+    }
+    let d = `M 2 ${baseLine}`;
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i - 1];
+      const c = pts[i];
+      const mx = ((p.x + c.x) * 0.5).toFixed(1);
+      const my = ((p.crestY + c.crestY) * 0.5).toFixed(1);
+      d += ` Q ${p.x.toFixed(1)} ${p.crestY.toFixed(1)} ${mx} ${my}`;
+    }
+    d += ` L ${(safeW - 2)} ${baseLine} Z`;
     const grad = `<defs><linearGradient id="sn_${id}" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
-      <stop offset="58%" stop-color="#e8f3ff" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="${shadow}" stop-opacity="0.78"/>
+      <stop offset="62%" stop-color="#e2efff" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="${shadow}" stop-opacity="0.80"/>
     </linearGradient></defs>`;
-    if (wide) {
-      return `<svg viewBox="0 0 420 18" preserveAspectRatio="none" aria-hidden="true">${grad}
-        <path d="M0,16 Q24,${(14 - h * 0.9).toFixed(1)} 56,12 Q94,${(14 - h * 1.25).toFixed(1)} 138,11.5 Q186,${(14 - h * 0.85).toFixed(1)} 234,11 Q288,${(14 - h * 1.3).toFixed(1)} 340,11.5 Q380,${(14 - h * 0.8).toFixed(1)} 420,16 Z" fill="url(#sn_${id})"/>
-        <circle cx="88" cy="11" r="1.2" fill="#fff" opacity="0.9"/><circle cx="290" cy="10" r="1.3" fill="#fff" opacity="0.9"/>
-      </svg>`;
-    }
-    return `<svg viewBox="0 0 120 16" preserveAspectRatio="none" aria-hidden="true">${grad}
-      <path d="M0,14.5 Q18,${(13 - h * 0.95).toFixed(1)} 36,11.5 Q56,${(13 - h * 1.2).toFixed(1)} 78,10.5 Q98,${(13 - h * 0.85).toFixed(1)} 120,14.5 Z" fill="url(#sn_${id})"/>
-      <circle cx="55" cy="10" r="0.9" fill="#fff" opacity="0.92"/>
+    return `<svg viewBox="0 0 ${safeW} ${svgH}" preserveAspectRatio="none" aria-hidden="true">${grad}
+      <path d="${d}" fill="url(#sn_${id})"/>
+      <path d="${d}" fill="none" stroke="rgba(147,197,253,0.34)" stroke-width="0.7"/>
     </svg>`;
   }
   if (mode === 'rain' || mode === 'rain-glass') {
@@ -600,6 +615,7 @@ export class FxEngine {
   private burstCount = 0;
   private lastBurstKind: string | null = null;
   private lastCapMode: FxMode = 'off';
+  private lastCapKey = '';
   private burstOverlay: HTMLCanvasElement | null = null;
   private burstRenderer: FxRenderer | null = null;
   private burstTimer: number | null = null;
@@ -729,7 +745,7 @@ export class FxEngine {
   // Per-FX bubble micro-physics: snow roof-slide clump+puffs, rain drips, fluttering petals/leaves, rising sparks!
   spawnSingleDrip(): boolean {
     if (this.dripMode === 'off') return false;
-    const bubbles = Array.from(document.querySelectorAll('#main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div'));
+    const bubbles = Array.from(document.querySelectorAll('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"], #main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div'));
     if (!bubbles.length) return false;
     const pool = bubbles.slice(0, Math.max(1, Math.min(5, bubbles.length)));
     const target = pool[Math.floor(Math.random() * pool.length)];
@@ -801,12 +817,15 @@ export class FxEngine {
     if (!capEligible || accumulation <= 0.04) {
       this.clearCaps();
       this.lastCapMode = 'off';
+      this.lastCapKey = '';
       return;
     }
 
+    const capKey = `${mode}|${accumulation.toFixed(2)}|${accentHex}`;
     const svg = buildCapSvg(mode, accumulation, accentHex, false);
-    const needReplace = this.lastCapMode !== mode;
+    const needReplace = this.lastCapKey !== capKey;
     this.lastCapMode = mode;
+    this.lastCapKey = capKey;
 
     const attachCap = (el: Element, extraClass: string, wide = false) => {
       const capMarkup = wide ? buildCapSvg(mode, accumulation, accentHex, true) : svg;
@@ -826,9 +845,15 @@ export class FxEngine {
       el.appendChild(cap);
     };
 
-    // Mount caps directly inside bubbles & compose pill so scrolling moves them in lockstep (drift = 0px!)
-    const bubbles = document.querySelectorAll('#main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div');
-    bubbles.forEach((b, idx) => {
+    // Mount caps directly inside exact painted bubbles (tagged + classic fallback, deduplicated!)
+    const tagged = Array.from(document.querySelectorAll('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"]'));
+    const bubbleTargets = tagged.length
+      ? tagged
+      : Array.from(document.querySelectorAll('#main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div'));
+    const seen = new Set<Element>();
+    bubbleTargets.forEach((b, idx) => {
+      if (seen.has(b)) return;
+      seen.add(b);
       if (mode === 'rain' && idx % 3 !== 0) return; // keep rain glints sparse & classy
       attachCap(b, 'wa-studio-cap-bubble', false);
     });

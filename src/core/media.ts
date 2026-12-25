@@ -212,6 +212,7 @@ class SurfaceController {
   private resizeObs: ResizeObserver | null = null;
   private activeNatW = 0;
   private activeNatH = 0;
+  private bounds: { left: number; width: number } | null = null;
 
   constructor(
     surface: 'chat' | 'sidebar',
@@ -231,6 +232,16 @@ class SurfaceController {
     const layer = document.createElement('div');
     layer.className = `wa-studio-media-layer wa-studio-media-${this.surface}`;
     layer.dataset.waStudioMedia = this.surface;
+    if (this.bounds) {
+      layer.style.left = `${this.bounds.left}px`;
+      layer.style.right = 'auto';
+      layer.style.width = `${this.bounds.width}px`;
+    }
+    if (target.id !== 'main' && target.id !== 'side') {
+      const cs = getComputedStyle(target);
+      if (cs.position === 'static') target.style.setProperty('position', 'relative', 'important');
+      if (cs.isolation !== 'isolate') target.style.setProperty('isolation', 'isolate', 'important');
+    }
 
     const stage = document.createElement('div');
     stage.className = 'wa-studio-media-stage';
@@ -273,6 +284,21 @@ class SurfaceController {
       this.resizeObs = new ResizeObserver(() => this.applyTransform());
       this.resizeObs.observe(target);
     }
+  }
+
+  setBounds(bounds: { left: number; width: number } | null): void {
+    this.bounds = bounds;
+    if (!this.layer) return;
+    if (!bounds) {
+      this.layer.style.left = '0px';
+      this.layer.style.right = '0px';
+      this.layer.style.width = '';
+    } else {
+      this.layer.style.left = `${Math.max(0, Math.floor(bounds.left))}px`;
+      this.layer.style.right = 'auto';
+      this.layer.style.width = `${Math.max(0, Math.ceil(bounds.width))}px`;
+    }
+    this.applyTransform();
   }
 
   private unmountLayers(): void {
@@ -319,6 +345,11 @@ class SurfaceController {
     if (this.backImg) this.backImg.style.filter = imgFilter;
     if (this.overscan) {
       this.overscan.style.display = cfg.blurOverscan ? 'block' : 'none';
+      this.overscan.style.opacity = cfg.blurOverscan && this.frontImg?.src ? '0.92' : '0';
+    }
+    if (this.activeVideoId) {
+      const av = this.videoPool.get(this.activeVideoId);
+      if (av) av.style.filter = imgFilter;
     }
 
     const key = JSON.stringify({
@@ -413,6 +444,7 @@ class SurfaceController {
     video.style.display = 'block';
     video.style.opacity = '1';
     video.style.filter = this.config && this.config.blur > 0 ? `blur(${this.config.blur}px)` : 'none';
+    this.applyTransform();
     if (shouldPlay) {
       try {
         await video.play();
@@ -582,7 +614,7 @@ class SurfaceController {
 
   private applyTransform(): void {
     if (!this.container || !this.config) return;
-    const viewW = this.container.clientWidth || window.innerWidth;
+    const viewW = this.bounds ? this.bounds.width : this.container.clientWidth || window.innerWidth;
     const viewH = this.container.clientHeight || window.innerHeight;
     const tf = computeFullBleedTransform(
       this.lastCrop,
@@ -595,6 +627,13 @@ class SurfaceController {
     this.lastTransform = tf;
     if (this.frontImg) this.frontImg.style.transform = tf;
     if (this.backImg) this.backImg.style.transform = tf;
+    if (this.activeVideoId) {
+      const av = this.videoPool.get(this.activeVideoId);
+      if (av) {
+        const manualScale = clamp(this.config.zoom / 100, 1, 2);
+        av.style.transform = `translate(0%, 0%) scale(${manualScale.toFixed(4)})`;
+      }
+    }
   }
 
   getStats(): SurfaceRuntimeStats {

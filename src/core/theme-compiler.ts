@@ -22,11 +22,11 @@ export function buildThemeCss(state: StudioState, effective: EffectiveConfig): s
   const accentSoft = hexToRgba(t.accent, 0.24);
   const accentGlow = hexToRgba(t.accent, 0.42);
   const hasChatMedia = effective.chatMedia.mode !== 'none';
-  const hasSideMedia = effective.sidebarMedia.mode !== 'none';
   const navBackdrop = t.navBlur > 0 ? `blur(${t.navBlur}px) saturate(145%)` : 'none';
   const headerBackdrop = t.headerBlur > 0 ? `blur(${t.headerBlur}px) saturate(145%)` : 'none';
   const sidebarBackdrop = t.sidebarBlur > 0 ? `blur(${t.sidebarBlur}px) saturate(135%)` : 'none';
   const composeBackdrop = t.composeBlur > 0 ? `blur(${t.composeBlur}px) saturate(155%)` : 'none';
+  const navBorderRight = t.navAlpha <= 0.01 && t.navBlur === 0 ? '0 none transparent' : `1px solid ${glassBorder}`;
 
   const packExtra =
     pack.cssFlavor === 'terminal'
@@ -46,15 +46,17 @@ export function buildThemeCss(state: StudioState, effective: EffectiveConfig): s
           );
         }
         #main .message-in > div,
-        #main .message-out > div {
+        #main .message-out > div,
+        #main [data-wa-studio-bubble="in"],
+        #main [data-wa-studio-bubble="out"] {
           border: 1px solid rgba(57, 255, 136, 0.35) !important;
           box-shadow: 0 0 12px rgba(57, 255, 136, 0.08) !important;
         }
       `
       : pack.cssFlavor === 'pill'
       ? `
-        #main .message-in > div { border-bottom-left-radius: 6px !important; }
-        #main .message-out > div { border-bottom-right-radius: 6px !important; }
+        #main .message-in > div, #main [data-wa-studio-bubble="in"] { border-bottom-left-radius: 6px !important; }
+        #main .message-out > div, #main [data-wa-studio-bubble="out"] { border-bottom-right-radius: 6px !important; }
       `
       : pack.cssFlavor === 'editorial'
       ? `
@@ -69,7 +71,9 @@ export function buildThemeCss(state: StudioState, effective: EffectiveConfig): s
           letter-spacing: -0.005em;
         }
         #main .message-in > div,
-        #main .message-out > div {
+        #main .message-out > div,
+        #main [data-wa-studio-bubble="in"],
+        #main [data-wa-studio-bubble="out"] {
           box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14) !important;
         }
       `
@@ -100,7 +104,7 @@ ${schemaVars}
   }
 
   /* Local WDS surface token overrides (never stomp global native modals/dialogs) */
-  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"] {
+  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"], [data-wa-studio-promo="1"], [data-wa-studio-side-host="1"] {
     --background-default: transparent !important;
     --background-default-hover: rgba(255, 255, 255, 0.06) !important;
     --panel-background: transparent !important;
@@ -111,19 +115,37 @@ ${schemaVars}
     --rich-text-panel-background: transparent !important;
     --chat-background: transparent !important;
     --WDS-surface-default: transparent !important;
+    --WDS-surface-default-RGB: 0, 0, 0 !important;
     --WDS-surface-default-alt: transparent !important;
     --WDS-surface-elevated-default: rgba(255, 255, 255, 0.05) !important;
+    --WDS-surface-elevated-emphasized: transparent !important;
     --WDS-surface-emphasized: rgba(255, 255, 255, 0.06) !important;
+    --WDS-components-surface-nav-bar: transparent !important;
+    --WDS-systems-chat-background-wallpaper: transparent !important;
+    --WDS-systems-chat-background-wallpaper-RGB: 0, 0, 0 !important;
+    --WDS-systems-chat-surface-tray: transparent !important;
+    --WDS-systems-chat-surface-composer: transparent !important;
+    --WDS-systems-bubble-surface-incoming: ${msgInBg} !important;
+    --WDS-systems-bubble-surface-outgoing: ${msgOutBg} !important;
+    --WDS-systems-bubble-surface-overlay: rgba(8, 12, 18, 0.28) !important;
+    --WDS-systems-bubble-outline: transparent !important;
     --WDS-background-default: transparent !important;
     --WDS-background-wash-plain: transparent !important;
+    --WDS-background-wash-plain-RGB: 0, 0, 0 !important;
     --WDS-background-wash-inset: transparent !important;
+    --WDS-background-wash-inset-RGB: 0, 0, 0 !important;
+    --WDS-lines-divider: transparent !important;
+    --WDS-lines-outline-deemphasized: transparent !important;
+    --WDS-lines-outline-default: transparent !important;
     --navbar-background: transparent !important;
     --intro-background: transparent !important;
     --startup-background: transparent !important;
     --conversation-panel-border: transparent !important;
     --WDS-persistent-activity-indicator: ${t.accent} !important;
     --incoming-background: ${msgInBg} !important;
+    --incoming-background-deemphasized: ${msgInBg} !important;
     --outgoing-background: ${msgOutBg} !important;
+    --outgoing-background-deemphasized: ${msgOutBg} !important;
     --compose-input-background: transparent !important;
     --compose-input-border: transparent !important;
     --border-list: transparent !important;
@@ -135,21 +157,54 @@ ${schemaVars}
     background: #060910 !important;
   }
 
-  /* Left Navigation Rail — translucent glass, zero opaque slab (works with structural tag + legacy selectors) */
+  [data-wa-studio-side-host="1"],
+  #app .two {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  /* Left Navigation Rail — clears ALL WDS nav-bar vars & nested inner wrappers so 0% opacity is truly clear! */
   [data-wa-studio-nav="1"],
   header[data-testid="chatlist-header-rail"],
   [data-testid="navbar-rail"],
   [data-testid="chatlist-nav"],
   #app nav,
   [data-wa-role="nav-rail"] {
+    --WDS-components-surface-nav-bar: transparent !important;
+    --navbar-background: transparent !important;
+    --WDS-surface-default: transparent !important;
+    --WDS-background-wash-plain: transparent !important;
+    --WDS-background-wash-inset: transparent !important;
     background: ${navBg} !important;
     background-color: ${navBg} !important;
+    background-image: none !important;
     backdrop-filter: ${navBackdrop} !important;
     -webkit-backdrop-filter: ${navBackdrop} !important;
-    border-right: 1px solid ${glassBorder} !important;
+    border-right: ${navBorderRight} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    transition: background-color 320ms ease, backdrop-filter 320ms ease;
+    transition: background-color 240ms ease, backdrop-filter 240ms ease;
+  }
+  [data-wa-studio-nav="1"] > div,
+  [data-wa-studio-nav="1"] > div > div,
+  [data-wa-studio-nav="1"] > header,
+  [data-wa-studio-nav="1"] > nav,
+  [data-wa-studio-nav="1"] div:not([role="button"]):not([aria-selected="true"]):not([aria-pressed="true"]):not(.rail-ico) {
+    --WDS-components-surface-nav-bar: transparent !important;
+    --navbar-background: transparent !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+  }
+  /* Avoid double-painting nested header inside outer tagged nav rail wrapper */
+  [data-wa-studio-nav="1"] header[data-testid="chatlist-header-rail"],
+  [data-wa-studio-nav="1"] [data-testid="navbar-rail"],
+  [data-wa-studio-nav="1"] [data-testid="chatlist-nav"] {
+    background: transparent !important;
+    background-color: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-right: 0 none transparent !important;
   }
 
   /* Sidebar Container — NEVER force position/overflow overrides on inner WA children!
@@ -179,12 +234,41 @@ ${schemaVars}
     border-bottom: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    transition: background-color 320ms ease;
+    transition: background-color 240ms ease;
+  }
+  #side > header div:not([role="button"]):not([role="menu"]),
+  [data-testid="chatlist-header"] div:not([role="button"]):not([role="menu"]) {
+    background-color: transparent !important;
+    background-image: none !important;
   }
 
-  /* Keep inner chat list & search wrappers transparent WITHOUT altering position/height/z-index! */
-  #pane-side, [data-testid="chat-list"], #side > div:not(.wa-studio-media-layer) {
+  /* Keep inner chat list, search & promo wrappers transparent WITHOUT altering position/height/z-index! */
+  #pane-side,
+  [data-testid="chat-list"],
+  #side > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header),
+  #side > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header) > div,
+  #pane-side > div,
+  [data-wa-studio-promo="1"],
+  [data-wa-studio-promo="1"] > div,
+  [data-wa-studio-promo="1"] > div > div {
     background-color: transparent !important;
+    background-image: none !important;
+  }
+
+  /* Single clean frosted search capsule inside #side */
+  #side div:has(> [contenteditable="true"]):not(#pane-side *):not(:has(div > [contenteditable="true"])),
+  #side div:has(> input[type="text"]):not(:has(div > input[type="text"])) {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.10) !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+  }
+  #side [role="textbox"],
+  #side input[type="text"] {
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    outline: 0 none transparent !important;
+    box-shadow: none !important;
   }
 
   /* Empty welcome home stage (when no chat is open) — blends seamlessly instead of flat #161717 */
@@ -317,20 +401,32 @@ ${schemaVars}
     border-bottom: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    transition: background-color 320ms ease;
+    transition: background-color 240ms ease;
+  }
+  #main > header div:not([role="button"]):not([role="menu"]),
+  [data-testid="conversation-header"] div:not([role="button"]):not([role="menu"]) {
+    background-color: transparent !important;
+    background-image: none !important;
   }
 
   #main > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header):not(footer),
   #main [data-testid="conversation-panel-body"],
   #main [data-testid="conversation-panel-messages"],
+  #main [role="application"],
   #main .copyable-area,
-  #main [data-scroll-area="messages"] {
+  #main [data-scroll-area="messages"],
+  #main [data-wa-studio-backdrop="1"] {
+    background: transparent !important;
     background-color: transparent !important;
+    background-image: none !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & runtime-tagged layers) when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & runtime-tagged layers) */
+  #main [data-testid="conversation-background-default_chat_wallpaper"],
+  #main [data-testid*="chat-background"],
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
+  #main [data-asset-chat-background],
   #main [data-testid="chat-background"],
   #main [data-wa-studio-doodle="1"],
   #main div[style*="chat-background"],
@@ -341,22 +437,40 @@ ${schemaVars}
   #main > div[style*="background-image"] {
     opacity: 0 !important;
     background-image: none !important;
+    background-color: transparent !important;
     -webkit-mask-image: none !important;
     mask-image: none !important;
   }
 
-  /* Message Bubbles — smooth chameleon morph + single clean border + sheen */
+  /* Message Bubbles — structural tagger ([data-wa-studio-bubble]) + classic CSS fallback!
+     overflow: visible guarantees scroll-locked snow/petal caps above bubbles are NEVER clipped. */
   #main .message-in,
   #main .message-out,
   #main [data-msg-dir="in"],
-  #main [data-msg-dir="out"] {
+  #main [data-msg-dir="out"],
+  #main [data-wa-studio-msg="in"],
+  #main [data-wa-studio-msg="out"] {
     margin-top: ${t.msgSpacing}px !important;
     margin-bottom: ${t.msgSpacing}px !important;
     position: relative !important;
+    overflow: visible !important;
+  }
+  #main [data-wa-studio-msg-wrap="1"],
+  #main [role="row"]:has([data-wa-studio-bubble]),
+  #main [role="row"]:has(.message-in),
+  #main [role="row"]:has(.message-out) {
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    overflow: visible !important;
   }
 
-  #main .message-in > div,
-  #main [data-msg-dir="in"] > div {
+  #main [data-wa-studio-bubble="in"],
+  #main .message-in > div:not(:has([data-wa-studio-bubble])),
+  #main [data-msg-dir="in"] > div:not(:has([data-wa-studio-bubble])) {
     background-color: ${msgInBg} !important;
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.055), transparent 48%) !important;
     color: ${t.incomingText} !important;
@@ -370,11 +484,12 @@ ${schemaVars}
     font-size: var(--wa-studio-font-size) !important;
     position: relative !important;
     overflow: visible !important;
-    transition: background-color 420ms ease, color 320ms ease, border-color 300ms ease, border-radius 240ms ease;
+    transition: background-color 320ms ease, color 280ms ease, border-color 260ms ease, border-radius 220ms ease;
   }
 
-  #main .message-out > div,
-  #main [data-msg-dir="out"] > div {
+  #main [data-wa-studio-bubble="out"],
+  #main .message-out > div:not(:has([data-wa-studio-bubble])),
+  #main [data-msg-dir="out"] > div:not(:has([data-wa-studio-bubble])) {
     background-color: ${msgOutBg} !important;
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent 48%) !important;
     color: ${t.outgoingText} !important;
@@ -388,26 +503,37 @@ ${schemaVars}
     font-size: var(--wa-studio-font-size) !important;
     position: relative !important;
     overflow: visible !important;
-    transition: background-color 420ms ease, color 320ms ease, border-color 300ms ease, border-radius 240ms ease;
+    transition: background-color 320ms ease, color 280ms ease, border-color 260ms ease, border-radius 220ms ease;
   }
 
-  /* Kill inner bubble shadow/border artifacts */
-  #main .message-in > div > div,
-  #main .message-out > div > div,
-  #main .message-in [data-testid="msg-container"],
-  #main .message-out [data-testid="msg-container"] {
+  /* Hide WhatsApp's sharp SVG bubble tails so glass rounded corners look crisp */
+  #main [data-testid="tail-out"],
+  #main [data-testid="tail-in"],
+  #main [data-icon="tail-out"],
+  #main [data-icon="tail-in"] {
+    opacity: 0 !important;
+  }
+
+  /* Kill inner bubble shadow/border artifacts without touching quoted-message accent bars */
+  #main [data-wa-studio-bubble] > div:not([data-testid="quoted-message"]):not(.quoted-mention):not(.wa-studio-cap),
+  #main .message-in > div > div:not([data-wa-studio-bubble]):not([data-testid="quoted-message"]),
+  #main .message-out > div > div:not([data-wa-studio-bubble]):not([data-testid="quoted-message"]) {
     border: 0 none transparent !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
     background-color: transparent !important;
   }
 
+  #main [data-wa-studio-bubble="in"] .selectable-text,
+  #main [data-wa-studio-bubble="in"] .message-text,
   #main .message-in .selectable-text,
   #main .message-in .message-text {
     color: ${t.incomingText} !important;
     font-size: var(--wa-studio-font-size) !important;
   }
 
+  #main [data-wa-studio-bubble="out"] .selectable-text,
+  #main [data-wa-studio-bubble="out"] .message-text,
   #main .message-out .selectable-text,
   #main .message-out .message-text {
     color: ${t.outgoingText} !important;
@@ -1042,6 +1168,8 @@ ${schemaVars}
   html.wa-studio-privacy #pane-side [role="row"]:hover *,
   html.wa-studio-privacy #pane-side .chat-row:hover *,
   html.wa-studio-privacy #main header:hover *,
+  html.wa-studio-privacy #main [data-wa-studio-bubble]:hover *,
+  html.wa-studio-privacy #main [data-wa-studio-msg]:hover *,
   html.wa-studio-privacy #main .message-in:hover *,
   html.wa-studio-privacy #main .message-out:hover *,
   html.wa-studio-privacy #main [data-msg-dir]:hover * {
@@ -1076,6 +1204,35 @@ export class ThemeCompiler {
     if (!this.styleEl.isConnected) {
       (document.head || document.documentElement).appendChild(this.styleEl);
     }
+  }
+
+  // Unbeatable inline !important safety sync for real live WA Web 2026 bubbles (beats unlayered WA !important rules too!)
+  syncInlineBubbleStyles(tokens: ThemeTokens, enabled: boolean): void {
+    const bubbles = document.querySelectorAll('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"]');
+    if (!enabled) {
+      bubbles.forEach((node) => {
+        const el = node as HTMLElement;
+        for (const p of ['background-color', 'border-radius', 'border', 'backdrop-filter', '-webkit-backdrop-filter', 'overflow']) {
+          el.style.removeProperty(p);
+        }
+      });
+      return;
+    }
+    const inBg = hexToRgba(tokens.incomingBg, tokens.incomingAlpha);
+    const outBg = hexToRgba(tokens.outgoingBg, tokens.outgoingAlpha);
+    const inBorder = `1px solid rgba(255, 255, 255, ${tokens.glassBorderAlpha.toFixed(3)})`;
+    const outBorder = `1px solid ${hexToRgba(tokens.accent, Math.min(0.45, tokens.glassBorderAlpha + 0.12))}`;
+    const rad = `${tokens.bubbleRadius}px`;
+    bubbles.forEach((node) => {
+      const el = node as HTMLElement;
+      const isOut = el.getAttribute('data-wa-studio-bubble') === 'out';
+      el.style.setProperty('background-color', isOut ? outBg : inBg, 'important');
+      el.style.setProperty('border-radius', rad, 'important');
+      el.style.setProperty('border', isOut ? outBorder : inBorder, 'important');
+      el.style.setProperty('backdrop-filter', isOut ? 'blur(12px) saturate(140%)' : 'blur(12px) saturate(135%)', 'important');
+      el.style.setProperty('-webkit-backdrop-filter', isOut ? 'blur(12px) saturate(140%)' : 'blur(12px) saturate(135%)', 'important');
+      el.style.setProperty('overflow', 'visible', 'important');
+    });
   }
 
   updateSheenCoords(xPercent: number, yPercent: number): void {

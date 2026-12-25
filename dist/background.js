@@ -67,12 +67,12 @@
       sidebar: { ...DEFAULT_MEDIA_SURFACE, slides: [] }
     },
     fx: {
-      mode: "aurora",
+      mode: "snow",
       sidebarMode: "auto",
       density: 1,
       speed: 1,
       fpsCap: 60,
-      capAccumulation: 0.75,
+      capAccumulation: 0.85,
       dripChance: 0.35,
       composeAtmosphere: true,
       keywordBursts: true,

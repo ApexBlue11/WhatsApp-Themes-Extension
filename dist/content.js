@@ -281,12 +281,12 @@
       sidebar: { ...DEFAULT_MEDIA_SURFACE, slides: [] }
     },
     fx: {
-      mode: "aurora",
+      mode: "snow",
       sidebarMode: "auto",
       density: 1,
       speed: 1,
       fpsCap: 60,
-      capAccumulation: 0.75,
+      capAccumulation: 0.85,
       dripChance: 0.35,
       composeAtmosphere: true,
       keywordBursts: true,
@@ -478,7 +478,7 @@
         density: typeof fxRaw.density === "number" ? clamp(fxRaw.density, 0.2, 2) : 1,
         speed: typeof fxRaw.speed === "number" ? clamp(fxRaw.speed, 0.3, 2.2) : 1,
         fpsCap: typeof fxRaw.fpsCap === "number" ? clamp(fxRaw.fpsCap, 15, 60) : 60,
-        capAccumulation: typeof fxRaw.capAccumulation === "number" ? clamp(fxRaw.capAccumulation, 0, 1) : 0.75,
+        capAccumulation: typeof fxRaw.capAccumulation === "number" ? clamp(fxRaw.capAccumulation, 0, 1) : 0.85,
         dripChance: typeof fxRaw.dripChance === "number" ? clamp(fxRaw.dripChance, 0, 1) : 0.35,
         composeAtmosphere: typeof fxRaw.composeAtmosphere === "boolean" ? fxRaw.composeAtmosphere : true,
         keywordBursts: typeof fxRaw.keywordBursts === "boolean" ? fxRaw.keywordBursts : true,
@@ -1012,7 +1012,18 @@
     appendUploadChunk(uploadId, index, bytes) {
       const s = this.uploadSessions.get(uploadId);
       if (!s || index < 0 || index >= s.totalChunks) return false;
-      s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      if (typeof bytes === "string") {
+        try {
+          const bin = atob(bytes);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          s.chunks[index] = arr;
+        } catch {
+          return false;
+        }
+      } else {
+        s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      }
       return true;
     }
     async commitUpload(uploadId) {
@@ -2839,22 +2850,37 @@ void main() {
   function buildCapSvg(mode, intensity, accentHex, wide = false) {
     const id = wide ? "cw" : "cb";
     if (mode === "snow") {
-      const h = 4 + intensity * 4.5;
-      const shadow = mixHex("#b8dcff", accentHex, 0.25);
+      const safeW = wide ? 420 : 120;
+      const svgH = wide ? 18 : 16;
+      const baseLine = svgH - 2;
+      const maxH = (wide ? 4.8 : 4.2) + intensity * (wide ? 8.2 : 7);
+      const step = wide ? 14 : 8;
+      const shadow = mixHex("#b6d4f8", accentHex, 0.2);
+      const pts = [];
+      for (let x = 2; x <= safeW - 2; x += step) {
+        const u = (x - 2) / (safeW - 4);
+        const taper = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.38);
+        const lumps = 0.64 + 0.22 * Math.sin(x * 0.08 + 1.2) + 0.14 * Math.cos(x * 0.18 - 0.7);
+        const h = Math.min(svgH - 2.6, maxH * taper * Math.max(0.22, lumps));
+        pts.push({ x, crestY: Math.max(0.8, baseLine - h) });
+      }
+      let d = `M 2 ${baseLine}`;
+      for (let i = 1; i < pts.length; i++) {
+        const p = pts[i - 1];
+        const c = pts[i];
+        const mx = ((p.x + c.x) * 0.5).toFixed(1);
+        const my = ((p.crestY + c.crestY) * 0.5).toFixed(1);
+        d += ` Q ${p.x.toFixed(1)} ${p.crestY.toFixed(1)} ${mx} ${my}`;
+      }
+      d += ` L ${safeW - 2} ${baseLine} Z`;
       const grad = `<defs><linearGradient id="sn_${id}" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
-      <stop offset="58%" stop-color="#e8f3ff" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="${shadow}" stop-opacity="0.78"/>
+      <stop offset="62%" stop-color="#e2efff" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="${shadow}" stop-opacity="0.80"/>
     </linearGradient></defs>`;
-      if (wide) {
-        return `<svg viewBox="0 0 420 18" preserveAspectRatio="none" aria-hidden="true">${grad}
-        <path d="M0,16 Q24,${(14 - h * 0.9).toFixed(1)} 56,12 Q94,${(14 - h * 1.25).toFixed(1)} 138,11.5 Q186,${(14 - h * 0.85).toFixed(1)} 234,11 Q288,${(14 - h * 1.3).toFixed(1)} 340,11.5 Q380,${(14 - h * 0.8).toFixed(1)} 420,16 Z" fill="url(#sn_${id})"/>
-        <circle cx="88" cy="11" r="1.2" fill="#fff" opacity="0.9"/><circle cx="290" cy="10" r="1.3" fill="#fff" opacity="0.9"/>
-      </svg>`;
-      }
-      return `<svg viewBox="0 0 120 16" preserveAspectRatio="none" aria-hidden="true">${grad}
-      <path d="M0,14.5 Q18,${(13 - h * 0.95).toFixed(1)} 36,11.5 Q56,${(13 - h * 1.2).toFixed(1)} 78,10.5 Q98,${(13 - h * 0.85).toFixed(1)} 120,14.5 Z" fill="url(#sn_${id})"/>
-      <circle cx="55" cy="10" r="0.9" fill="#fff" opacity="0.92"/>
+      return `<svg viewBox="0 0 ${safeW} ${svgH}" preserveAspectRatio="none" aria-hidden="true">${grad}
+      <path d="${d}" fill="url(#sn_${id})"/>
+      <path d="${d}" fill="none" stroke="rgba(147,197,253,0.34)" stroke-width="0.7"/>
     </svg>`;
     }
     if (mode === "rain" || mode === "rain-glass") {
@@ -2975,6 +3001,7 @@ void main() {
     burstCount = 0;
     lastBurstKind = null;
     lastCapMode = "off";
+    lastCapKey = "";
     burstOverlay = null;
     burstRenderer = null;
     burstTimer = null;
@@ -3081,7 +3108,7 @@ void main() {
     // Per-FX bubble micro-physics: snow roof-slide clump+puffs, rain drips, fluttering petals/leaves, rising sparks!
     spawnSingleDrip() {
       if (this.dripMode === "off") return false;
-      const bubbles = Array.from(document.querySelectorAll("#main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div"));
+      const bubbles = Array.from(document.querySelectorAll('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"], #main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div'));
       if (!bubbles.length) return false;
       const pool = bubbles.slice(0, Math.max(1, Math.min(5, bubbles.length)));
       const target = pool[Math.floor(Math.random() * pool.length)];
@@ -3146,11 +3173,14 @@ void main() {
       if (!capEligible || accumulation <= 0.04) {
         this.clearCaps();
         this.lastCapMode = "off";
+        this.lastCapKey = "";
         return;
       }
+      const capKey = `${mode}|${accumulation.toFixed(2)}|${accentHex}`;
       const svg = buildCapSvg(mode, accumulation, accentHex, false);
-      const needReplace = this.lastCapMode !== mode;
+      const needReplace = this.lastCapKey !== capKey;
       this.lastCapMode = mode;
+      this.lastCapKey = capKey;
       const attachCap = (el, extraClass, wide = false) => {
         const capMarkup = wide ? buildCapSvg(mode, accumulation, accentHex, true) : svg;
         const existing = el.querySelector(":scope > .wa-studio-cap");
@@ -3168,8 +3198,12 @@ void main() {
         cap.innerHTML = capMarkup;
         el.appendChild(cap);
       };
-      const bubbles = document.querySelectorAll("#main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div");
-      bubbles.forEach((b, idx) => {
+      const tagged = Array.from(document.querySelectorAll('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"]'));
+      const bubbleTargets = tagged.length ? tagged : Array.from(document.querySelectorAll("#main .message-in > div, #main .message-out > div, #main [data-msg-dir] > div"));
+      const seen = /* @__PURE__ */ new Set();
+      bubbleTargets.forEach((b, idx) => {
+        if (seen.has(b)) return;
+        seen.add(b);
         if (mode === "rain" && idx % 3 !== 0) return;
         attachCap(b, "wa-studio-cap-bubble", false);
       });
@@ -3276,8 +3310,8 @@ void main() {
     { key: "chatHeader", label: "Chat Header", critical: true, candidates: ["#main > header", '[data-testid="conversation-header"]', "#main header"] },
     { key: "chatTitle", label: "Chat Title", critical: false, candidates: ['#main header [data-testid="conversation-info-header-chat-title"]', "#main header span[title]", "#main header h2", '#main header span[dir="auto"]'] },
     { key: "msgContainer", label: "Message Scroller", critical: true, candidates: ['#main [data-testid="conversation-panel-messages"]', '#main .copyable-area [role="application"]', '#main [data-scroll-area="messages"]', '#main [tabindex="-1"][role="region"]', "#main .copyable-area"] },
-    { key: "msgIn", label: "Incoming Bubbles", critical: false, candidates: ["#main .message-in", '#main [data-testid="msg-container"].message-in', '#main [data-msg-dir="in"]'] },
-    { key: "msgOut", label: "Outgoing Bubbles", critical: false, candidates: ["#main .message-out", '#main [data-testid="msg-container"].message-out', '#main [data-msg-dir="out"]'] },
+    { key: "msgIn", label: "Incoming Bubbles", critical: false, candidates: ["#main .message-in", '#main [data-wa-studio-bubble="in"]', '#main [data-testid="msg-container"].message-in', '#main [data-id^="false_"]', '#main [data-msg-dir="in"]'] },
+    { key: "msgOut", label: "Outgoing Bubbles", critical: false, candidates: ["#main .message-out", '#main [data-wa-studio-bubble="out"]', '#main [data-testid="msg-container"].message-out', '#main [data-id^="true_"]', '#main [data-msg-dir="out"]'] },
     { key: "msgText", label: "Message Text", critical: false, candidates: [".selectable-text.copyable-text", '[data-testid="msg-text"]', ".message-text"] },
     { key: "composeFooter", label: "Compose Footer", critical: true, candidates: ["#main > footer", '[data-testid="compose-box"]', "#main footer"] },
     { key: "composePill", label: "Compose Capsule", critical: false, candidates: ['#main footer [data-testid="conversation-compose-box-input"]', "#main footer > div", "#main footer .lexical-rich-text-input"] },
@@ -3351,25 +3385,79 @@ void main() {
       const sideEl = this.query("sidebar");
       const mainEl = this.query("main");
       let navCandidate = document.querySelector('header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav');
+      if (navCandidate) {
+        let col = navCandidate;
+        while (col.parentElement && col.parentElement !== document.body && col.parentElement !== document.documentElement && col.parentElement.id !== "app" && col.parentElement.children.length === 1 && (!sideEl || !col.parentElement.contains(sideEl)) && (!mainEl || !col.parentElement.contains(mainEl))) {
+          const pr = col.parentElement.getBoundingClientRect();
+          if (pr.width > 120) break;
+          col = col.parentElement;
+        }
+        navCandidate = col;
+      }
       if (!navCandidate && sideEl) {
         const sideRect = sideEl.getBoundingClientRect();
         const appEl = document.querySelector("#app") || document.body;
         let best = null;
         appEl.querySelectorAll("header, nav, div, aside").forEach((el) => {
           if (el === sideEl || el.contains(sideEl) || sideEl.contains(el)) return;
+          if (mainEl && (el === mainEl || el.contains(mainEl) || mainEl.contains(el))) return;
           const r = el.getBoundingClientRect();
-          if (r.width >= 40 && r.width <= 96 && r.height >= Math.max(260, window.innerHeight * 0.55) && r.right <= sideRect.left + 8 && r.left <= 24) {
+          if (r.width >= 36 && r.width <= 112 && r.height >= Math.max(220, window.innerHeight * 0.5) && r.right <= sideRect.left + 16 && r.left <= Math.max(40, sideRect.left + 8)) {
             const tagBonus = el.tagName === "HEADER" || el.tagName === "NAV" ? 20 : 0;
-            const score = r.height - Math.abs(r.width - 64) * 2 + tagBonus;
+            const btnBonus = el.querySelectorAll('button, [role="button"]').length >= 2 ? 25 : 0;
+            const score = r.height - Math.abs(r.width - 64) * 2 + tagBonus + btnBonus;
             if (!best || score > best.score) best = { el, score };
           }
         });
-        if (best) navCandidate = best.el;
+        if (best) {
+          let col = best.el;
+          while (col.parentElement && col.parentElement !== document.body && col.parentElement !== document.documentElement && col.parentElement.id !== "app" && col.parentElement.children.length === 1 && !col.parentElement.contains(sideEl) && col.parentElement.getBoundingClientRect().width <= 120) {
+            col = col.parentElement;
+          }
+          navCandidate = col;
+        }
       }
       document.querySelectorAll('[data-wa-studio-nav="1"]').forEach((el) => {
         if (el !== navCandidate) el.removeAttribute("data-wa-studio-nav");
       });
       if (navCandidate) navCandidate.setAttribute("data-wa-studio-nav", "1");
+      let promoCandidate = null;
+      if (sideEl) {
+        const paneSide = this.query("chatList");
+        const scopes = [sideEl, sideEl.parentElement, document.querySelector("#app")].filter(Boolean);
+        for (const scope of scopes) {
+          if (promoCandidate) break;
+          const els = scope.querySelectorAll('a, button, [role="button"], span');
+          for (const el of els) {
+            if (paneSide && paneSide.contains(el)) continue;
+            if (mainEl && mainEl.contains(el)) continue;
+            if (navCandidate && navCandidate.contains(el)) continue;
+            const txt = (el.textContent || "").trim();
+            if (txt.length > 80 || !/^(Get|Download)\s+WhatsApp/i.test(txt)) continue;
+            let cur = el;
+            const sideW = sideEl.getBoundingClientRect().width || 460;
+            while (cur && cur.parentElement) {
+              const p = cur.parentElement;
+              if (p === sideEl) {
+                if (cur !== paneSide) promoCandidate = cur;
+                break;
+              }
+              const r = cur.getBoundingClientRect();
+              const pr = p.getBoundingClientRect();
+              if (pr.height > 120 && r.height > 28 && r.height <= 96 && r.width <= sideW + 48 && (!paneSide || !cur.contains(paneSide))) {
+                promoCandidate = cur;
+              }
+              if (p === document.body || p === document.documentElement) break;
+              cur = p;
+            }
+            if (promoCandidate) break;
+          }
+        }
+      }
+      document.querySelectorAll('[data-wa-studio-promo="1"]').forEach((el) => {
+        if (el !== promoCandidate) el.removeAttribute("data-wa-studio-promo");
+      });
+      if (promoCandidate) promoCandidate.setAttribute("data-wa-studio-promo", "1");
       let emptyCandidate = null;
       if (!mainEl && sideEl) {
         const sideRect = sideEl.getBoundingClientRect();
@@ -3427,6 +3515,37 @@ void main() {
         if (gridParent) gridParent.setAttribute("data-wa-studio-grid", "1");
       }
       return { navRail: navCandidate, emptyStage: emptyCandidate };
+    }
+    // Shared host for sidebar wallpaper so ONE seamless wallpaper spans BOTH the left nav rail AND #side!
+    findSidebarWallpaperTarget(sideEl) {
+      if (!sideEl) return { container: null, mode: "exact", navRail: null };
+      const navEl = document.querySelector('[data-wa-studio-nav="1"]');
+      const mainEl = this.query("main");
+      if (navEl && navEl !== sideEl && !sideEl.contains(navEl) && !navEl.contains(sideEl)) {
+        const anc = /* @__PURE__ */ new Set();
+        let cur = navEl;
+        while (cur) {
+          anc.add(cur);
+          cur = cur.parentElement;
+        }
+        cur = sideEl;
+        let common = null;
+        while (cur) {
+          if (anc.has(cur)) {
+            common = cur;
+            break;
+          }
+          cur = cur.parentElement;
+        }
+        if (common && common !== document.body && common !== document.documentElement) {
+          const cr = common.getBoundingClientRect();
+          const sr = sideEl.getBoundingClientRect();
+          const hasMain = Boolean(mainEl && common.contains(mainEl));
+          const mode = !hasMain && cr.width > 0 && cr.width <= sr.width + 140 ? "exact" : "bounded";
+          return { container: common, mode, navRail: navEl };
+        }
+      }
+      return { container: sideEl, mode: "exact", navRail: navEl };
     }
     probe() {
       this.tagStructuralRegions();
@@ -3505,6 +3624,109 @@ void main() {
       cur = cur.parentElement;
     }
     return parts.join(" > ");
+  }
+  function isTransparentColor(bg) {
+    if (!bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)") return true;
+    const m = bg.match(/rgba\(\s*\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\s*\)/);
+    return Boolean(m && Number(m[1]) <= 0.04);
+  }
+  function findPaintedBubbleEl(msgEl) {
+    const tagged = msgEl.querySelector(":scope > [data-wa-studio-bubble]");
+    if (tagged) return tagged;
+    if (msgEl.getAttribute("data-wa-studio-bubble")) return msgEl;
+    const isClassic = msgEl.classList.contains("message-in") || msgEl.classList.contains("message-out") || msgEl.hasAttribute("data-msg-dir");
+    const textNode = msgEl.querySelector('.copyable-text, [data-pre-plain-text], [data-testid="msg-text"], .selectable-text');
+    if (textNode) {
+      let cur = textNode.parentElement;
+      let painted = null;
+      while (cur && cur !== msgEl.parentElement) {
+        if (!cur.closest('[data-testid="quoted-message"], .quoted-mention, .wa-studio-cap, .wa-studio-fx-frame') && !cur.matches('button, [role="button"], span[data-icon]')) {
+          const bg = getComputedStyle(cur).backgroundColor;
+          if (!isTransparentColor(bg)) {
+            painted = cur;
+          }
+        }
+        if (cur === msgEl) break;
+        cur = cur.parentElement;
+      }
+      if (painted) return painted;
+    }
+    const msgContainer = msgEl.matches('[data-testid="msg-container"]') ? msgEl : msgEl.querySelector('[data-testid="msg-container"]');
+    if (msgContainer) {
+      if (!isTransparentColor(getComputedStyle(msgContainer).backgroundColor)) return msgContainer;
+      const inner = Array.from(msgContainer.querySelectorAll("div")).find((d) => {
+        if (d.closest('[data-testid="quoted-message"], .wa-studio-cap')) return false;
+        const r = d.getBoundingClientRect();
+        return r.width >= 28 && r.height >= 20 && !isTransparentColor(getComputedStyle(d).backgroundColor);
+      });
+      if (inner) return inner;
+      return msgContainer;
+    }
+    if (isClassic) {
+      const firstDiv = msgEl.querySelector(":scope > div");
+      if (firstDiv) return firstDiv;
+    }
+    const firstChild = msgEl.querySelector(":scope > div");
+    return firstChild || msgEl;
+  }
+  function detectBubbleDir(msgEl, panelCenterX) {
+    if (msgEl.classList.contains("message-out") || msgEl.getAttribute("data-msg-dir") === "out") return "out";
+    if (msgEl.classList.contains("message-in") || msgEl.getAttribute("data-msg-dir") === "in") return "in";
+    const dataId = msgEl.getAttribute("data-id") || msgEl.closest("[data-id]")?.getAttribute("data-id") || msgEl.querySelector("[data-id]")?.getAttribute("data-id") || "";
+    if (dataId.startsWith("true_")) return "out";
+    if (dataId.startsWith("false_")) return "in";
+    if (msgEl.querySelector('[data-testid="tail-out"], [data-icon="tail-out"], [data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-dblcheck-ack"], [data-icon="msg-time"]')) return "out";
+    if (msgEl.querySelector('[data-testid="tail-in"], [data-icon="tail-in"]')) return "in";
+    if (panelCenterX > 0) {
+      const r = msgEl.getBoundingClientRect();
+      if (r.width > 0) {
+        return r.left + r.width / 2 >= panelCenterX ? "out" : "in";
+      }
+    }
+    return null;
+  }
+  function tagMessageBubbles(mainEl) {
+    if (!mainEl) return 0;
+    const pRect = mainEl.getBoundingClientRect();
+    const centerX = pRect.width > 0 ? pRect.left + pRect.width / 2 : 0;
+    const rawNodes = mainEl.querySelectorAll(
+      '.message-in, .message-out, [data-msg-dir="in"], [data-msg-dir="out"], [data-id^="false_"], [data-id^="true_"], [data-testid="msg-container"]'
+    );
+    const seenRoots = /* @__PURE__ */ new Set();
+    const roots = [];
+    rawNodes.forEach((node) => {
+      if (node.closest('.wa-studio-media-layer, header, footer, [data-testid="quoted-message"]')) return;
+      let root = node.closest('.message-in, .message-out, [data-msg-dir="in"], [data-msg-dir="out"]') || node.closest('[data-id^="false_"], [data-id^="true_"]') || node;
+      if (!mainEl.contains(root)) root = node;
+      if (seenRoots.has(root)) return;
+      seenRoots.add(root);
+      roots.push(root);
+    });
+    const plan = [];
+    for (const root of roots) {
+      const dir = detectBubbleDir(root, centerX);
+      if (!dir) continue;
+      const bubble = findPaintedBubbleEl(root);
+      if (!bubble || bubble.closest(".wa-studio-media-layer, header, footer")) continue;
+      plan.push({ root, bubble, dir });
+    }
+    for (const { root, bubble, dir } of plan) {
+      if (root.getAttribute("data-wa-studio-msg") !== dir) {
+        root.setAttribute("data-wa-studio-msg", dir);
+      }
+      if (bubble.getAttribute("data-wa-studio-bubble") !== dir) {
+        bubble.setAttribute("data-wa-studio-bubble", dir);
+      }
+      let w = bubble.parentElement;
+      while (w && w !== mainEl) {
+        if (w.getAttribute("data-wa-studio-msg-wrap") !== "1") {
+          w.setAttribute("data-wa-studio-msg-wrap", "1");
+        }
+        if (w === root) break;
+        w = w.parentElement;
+      }
+    }
+    return plan.length;
   }
   var selectors = new SelectorRegistry();
 
@@ -3742,6 +3964,7 @@ void main() {
     resizeObs = null;
     activeNatW = 0;
     activeNatH = 0;
+    bounds = null;
     constructor(surface, onPalette, onBackdropBlob = () => void 0) {
       this.surface = surface;
       this.onPalette = onPalette;
@@ -3754,6 +3977,16 @@ void main() {
       const layer = document.createElement("div");
       layer.className = `wa-studio-media-layer wa-studio-media-${this.surface}`;
       layer.dataset.waStudioMedia = this.surface;
+      if (this.bounds) {
+        layer.style.left = `${this.bounds.left}px`;
+        layer.style.right = "auto";
+        layer.style.width = `${this.bounds.width}px`;
+      }
+      if (target.id !== "main" && target.id !== "side") {
+        const cs = getComputedStyle(target);
+        if (cs.position === "static") target.style.setProperty("position", "relative", "important");
+        if (cs.isolation !== "isolate") target.style.setProperty("isolation", "isolate", "important");
+      }
       const stage = document.createElement("div");
       stage.className = "wa-studio-media-stage";
       const overscan = document.createElement("img");
@@ -3786,6 +4019,20 @@ void main() {
         this.resizeObs = new ResizeObserver(() => this.applyTransform());
         this.resizeObs.observe(target);
       }
+    }
+    setBounds(bounds) {
+      this.bounds = bounds;
+      if (!this.layer) return;
+      if (!bounds) {
+        this.layer.style.left = "0px";
+        this.layer.style.right = "0px";
+        this.layer.style.width = "";
+      } else {
+        this.layer.style.left = `${Math.max(0, Math.floor(bounds.left))}px`;
+        this.layer.style.right = "auto";
+        this.layer.style.width = `${Math.max(0, Math.ceil(bounds.width))}px`;
+      }
+      this.applyTransform();
     }
     unmountLayers() {
       this.clearTimer();
@@ -3827,6 +4074,11 @@ void main() {
       if (this.backImg) this.backImg.style.filter = imgFilter;
       if (this.overscan) {
         this.overscan.style.display = cfg.blurOverscan ? "block" : "none";
+        this.overscan.style.opacity = cfg.blurOverscan && this.frontImg?.src ? "0.92" : "0";
+      }
+      if (this.activeVideoId) {
+        const av = this.videoPool.get(this.activeVideoId);
+        if (av) av.style.filter = imgFilter;
       }
       const key = JSON.stringify({
         mode: cfg.mode,
@@ -3913,6 +4165,7 @@ void main() {
       video.style.display = "block";
       video.style.opacity = "1";
       video.style.filter = this.config && this.config.blur > 0 ? `blur(${this.config.blur}px)` : "none";
+      this.applyTransform();
       if (shouldPlay) {
         try {
           await video.play();
@@ -4058,7 +4311,7 @@ void main() {
     }
     applyTransform() {
       if (!this.container || !this.config) return;
-      const viewW = this.container.clientWidth || window.innerWidth;
+      const viewW = this.bounds ? this.bounds.width : this.container.clientWidth || window.innerWidth;
       const viewH = this.container.clientHeight || window.innerHeight;
       const tf = computeFullBleedTransform(
         this.lastCrop,
@@ -4071,6 +4324,13 @@ void main() {
       this.lastTransform = tf;
       if (this.frontImg) this.frontImg.style.transform = tf;
       if (this.backImg) this.backImg.style.transform = tf;
+      if (this.activeVideoId) {
+        const av = this.videoPool.get(this.activeVideoId);
+        if (av) {
+          const manualScale = clamp(this.config.zoom / 100, 1, 2);
+          av.style.transform = `translate(0%, 0%) scale(${manualScale.toFixed(4)})`;
+        }
+      }
     }
     getStats() {
       const activeVideo = this.activeVideoId ? this.videoPool.get(this.activeVideoId) : null;
@@ -4576,11 +4836,11 @@ void main() {
     const accentSoft = hexToRgba(t.accent, 0.24);
     const accentGlow = hexToRgba(t.accent, 0.42);
     const hasChatMedia = effective.chatMedia.mode !== "none";
-    const hasSideMedia = effective.sidebarMedia.mode !== "none";
     const navBackdrop = t.navBlur > 0 ? `blur(${t.navBlur}px) saturate(145%)` : "none";
     const headerBackdrop = t.headerBlur > 0 ? `blur(${t.headerBlur}px) saturate(145%)` : "none";
     const sidebarBackdrop = t.sidebarBlur > 0 ? `blur(${t.sidebarBlur}px) saturate(135%)` : "none";
     const composeBackdrop = t.composeBlur > 0 ? `blur(${t.composeBlur}px) saturate(155%)` : "none";
+    const navBorderRight = t.navAlpha <= 0.01 && t.navBlur === 0 ? "0 none transparent" : `1px solid ${glassBorder}`;
     const packExtra = pack.cssFlavor === "terminal" ? `
         #main::after {
           content: "";
@@ -4597,13 +4857,15 @@ void main() {
           );
         }
         #main .message-in > div,
-        #main .message-out > div {
+        #main .message-out > div,
+        #main [data-wa-studio-bubble="in"],
+        #main [data-wa-studio-bubble="out"] {
           border: 1px solid rgba(57, 255, 136, 0.35) !important;
           box-shadow: 0 0 12px rgba(57, 255, 136, 0.08) !important;
         }
       ` : pack.cssFlavor === "pill" ? `
-        #main .message-in > div { border-bottom-left-radius: 6px !important; }
-        #main .message-out > div { border-bottom-right-radius: 6px !important; }
+        #main .message-in > div, #main [data-wa-studio-bubble="in"] { border-bottom-left-radius: 6px !important; }
+        #main .message-out > div, #main [data-wa-studio-bubble="out"] { border-bottom-right-radius: 6px !important; }
       ` : pack.cssFlavor === "editorial" ? `
         #main .selectable-text, #main .message-text {
           letter-spacing: 0.01em !important;
@@ -4614,7 +4876,9 @@ void main() {
           letter-spacing: -0.005em;
         }
         #main .message-in > div,
-        #main .message-out > div {
+        #main .message-out > div,
+        #main [data-wa-studio-bubble="in"],
+        #main [data-wa-studio-bubble="out"] {
           box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14) !important;
         }
       ` : "";
@@ -4642,7 +4906,7 @@ ${schemaVars}
   }
 
   /* Local WDS surface token overrides (never stomp global native modals/dialogs) */
-  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"] {
+  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"], [data-wa-studio-promo="1"], [data-wa-studio-side-host="1"] {
     --background-default: transparent !important;
     --background-default-hover: rgba(255, 255, 255, 0.06) !important;
     --panel-background: transparent !important;
@@ -4653,19 +4917,37 @@ ${schemaVars}
     --rich-text-panel-background: transparent !important;
     --chat-background: transparent !important;
     --WDS-surface-default: transparent !important;
+    --WDS-surface-default-RGB: 0, 0, 0 !important;
     --WDS-surface-default-alt: transparent !important;
     --WDS-surface-elevated-default: rgba(255, 255, 255, 0.05) !important;
+    --WDS-surface-elevated-emphasized: transparent !important;
     --WDS-surface-emphasized: rgba(255, 255, 255, 0.06) !important;
+    --WDS-components-surface-nav-bar: transparent !important;
+    --WDS-systems-chat-background-wallpaper: transparent !important;
+    --WDS-systems-chat-background-wallpaper-RGB: 0, 0, 0 !important;
+    --WDS-systems-chat-surface-tray: transparent !important;
+    --WDS-systems-chat-surface-composer: transparent !important;
+    --WDS-systems-bubble-surface-incoming: ${msgInBg} !important;
+    --WDS-systems-bubble-surface-outgoing: ${msgOutBg} !important;
+    --WDS-systems-bubble-surface-overlay: rgba(8, 12, 18, 0.28) !important;
+    --WDS-systems-bubble-outline: transparent !important;
     --WDS-background-default: transparent !important;
     --WDS-background-wash-plain: transparent !important;
+    --WDS-background-wash-plain-RGB: 0, 0, 0 !important;
     --WDS-background-wash-inset: transparent !important;
+    --WDS-background-wash-inset-RGB: 0, 0, 0 !important;
+    --WDS-lines-divider: transparent !important;
+    --WDS-lines-outline-deemphasized: transparent !important;
+    --WDS-lines-outline-default: transparent !important;
     --navbar-background: transparent !important;
     --intro-background: transparent !important;
     --startup-background: transparent !important;
     --conversation-panel-border: transparent !important;
     --WDS-persistent-activity-indicator: ${t.accent} !important;
     --incoming-background: ${msgInBg} !important;
+    --incoming-background-deemphasized: ${msgInBg} !important;
     --outgoing-background: ${msgOutBg} !important;
+    --outgoing-background-deemphasized: ${msgOutBg} !important;
     --compose-input-background: transparent !important;
     --compose-input-border: transparent !important;
     --border-list: transparent !important;
@@ -4677,21 +4959,54 @@ ${schemaVars}
     background: #060910 !important;
   }
 
-  /* Left Navigation Rail \u2014 translucent glass, zero opaque slab (works with structural tag + legacy selectors) */
+  [data-wa-studio-side-host="1"],
+  #app .two {
+    background: transparent !important;
+    background-color: transparent !important;
+  }
+
+  /* Left Navigation Rail \u2014 clears ALL WDS nav-bar vars & nested inner wrappers so 0% opacity is truly clear! */
   [data-wa-studio-nav="1"],
   header[data-testid="chatlist-header-rail"],
   [data-testid="navbar-rail"],
   [data-testid="chatlist-nav"],
   #app nav,
   [data-wa-role="nav-rail"] {
+    --WDS-components-surface-nav-bar: transparent !important;
+    --navbar-background: transparent !important;
+    --WDS-surface-default: transparent !important;
+    --WDS-background-wash-plain: transparent !important;
+    --WDS-background-wash-inset: transparent !important;
     background: ${navBg} !important;
     background-color: ${navBg} !important;
+    background-image: none !important;
     backdrop-filter: ${navBackdrop} !important;
     -webkit-backdrop-filter: ${navBackdrop} !important;
-    border-right: 1px solid ${glassBorder} !important;
+    border-right: ${navBorderRight} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    transition: background-color 320ms ease, backdrop-filter 320ms ease;
+    transition: background-color 240ms ease, backdrop-filter 240ms ease;
+  }
+  [data-wa-studio-nav="1"] > div,
+  [data-wa-studio-nav="1"] > div > div,
+  [data-wa-studio-nav="1"] > header,
+  [data-wa-studio-nav="1"] > nav,
+  [data-wa-studio-nav="1"] div:not([role="button"]):not([aria-selected="true"]):not([aria-pressed="true"]):not(.rail-ico) {
+    --WDS-components-surface-nav-bar: transparent !important;
+    --navbar-background: transparent !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+  }
+  /* Avoid double-painting nested header inside outer tagged nav rail wrapper */
+  [data-wa-studio-nav="1"] header[data-testid="chatlist-header-rail"],
+  [data-wa-studio-nav="1"] [data-testid="navbar-rail"],
+  [data-wa-studio-nav="1"] [data-testid="chatlist-nav"] {
+    background: transparent !important;
+    background-color: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-right: 0 none transparent !important;
   }
 
   /* Sidebar Container \u2014 NEVER force position/overflow overrides on inner WA children!
@@ -4721,12 +5036,41 @@ ${schemaVars}
     border-bottom: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    transition: background-color 320ms ease;
+    transition: background-color 240ms ease;
+  }
+  #side > header div:not([role="button"]):not([role="menu"]),
+  [data-testid="chatlist-header"] div:not([role="button"]):not([role="menu"]) {
+    background-color: transparent !important;
+    background-image: none !important;
   }
 
-  /* Keep inner chat list & search wrappers transparent WITHOUT altering position/height/z-index! */
-  #pane-side, [data-testid="chat-list"], #side > div:not(.wa-studio-media-layer) {
+  /* Keep inner chat list, search & promo wrappers transparent WITHOUT altering position/height/z-index! */
+  #pane-side,
+  [data-testid="chat-list"],
+  #side > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header),
+  #side > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header) > div,
+  #pane-side > div,
+  [data-wa-studio-promo="1"],
+  [data-wa-studio-promo="1"] > div,
+  [data-wa-studio-promo="1"] > div > div {
     background-color: transparent !important;
+    background-image: none !important;
+  }
+
+  /* Single clean frosted search capsule inside #side */
+  #side div:has(> [contenteditable="true"]):not(#pane-side *):not(:has(div > [contenteditable="true"])),
+  #side div:has(> input[type="text"]):not(:has(div > input[type="text"])) {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 255, 255, 0.10) !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+  }
+  #side [role="textbox"],
+  #side input[type="text"] {
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    outline: 0 none transparent !important;
+    box-shadow: none !important;
   }
 
   /* Empty welcome home stage (when no chat is open) \u2014 blends seamlessly instead of flat #161717 */
@@ -4859,20 +5203,32 @@ ${schemaVars}
     border-bottom: 1px solid ${glassBorder} !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
-    transition: background-color 320ms ease;
+    transition: background-color 240ms ease;
+  }
+  #main > header div:not([role="button"]):not([role="menu"]),
+  [data-testid="conversation-header"] div:not([role="button"]):not([role="menu"]) {
+    background-color: transparent !important;
+    background-image: none !important;
   }
 
   #main > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header):not(footer),
   #main [data-testid="conversation-panel-body"],
   #main [data-testid="conversation-panel-messages"],
+  #main [role="application"],
   #main .copyable-area,
-  #main [data-scroll-area="messages"] {
+  #main [data-scroll-area="messages"],
+  #main [data-wa-studio-backdrop="1"] {
+    background: transparent !important;
     background-color: transparent !important;
+    background-image: none !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & runtime-tagged layers) when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & runtime-tagged layers) */
+  #main [data-testid="conversation-background-default_chat_wallpaper"],
+  #main [data-testid*="chat-background"],
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
+  #main [data-asset-chat-background],
   #main [data-testid="chat-background"],
   #main [data-wa-studio-doodle="1"],
   #main div[style*="chat-background"],
@@ -4883,22 +5239,40 @@ ${schemaVars}
   #main > div[style*="background-image"] {
     opacity: 0 !important;
     background-image: none !important;
+    background-color: transparent !important;
     -webkit-mask-image: none !important;
     mask-image: none !important;
   }
 
-  /* Message Bubbles \u2014 smooth chameleon morph + single clean border + sheen */
+  /* Message Bubbles \u2014 structural tagger ([data-wa-studio-bubble]) + classic CSS fallback!
+     overflow: visible guarantees scroll-locked snow/petal caps above bubbles are NEVER clipped. */
   #main .message-in,
   #main .message-out,
   #main [data-msg-dir="in"],
-  #main [data-msg-dir="out"] {
+  #main [data-msg-dir="out"],
+  #main [data-wa-studio-msg="in"],
+  #main [data-wa-studio-msg="out"] {
     margin-top: ${t.msgSpacing}px !important;
     margin-bottom: ${t.msgSpacing}px !important;
     position: relative !important;
+    overflow: visible !important;
+  }
+  #main [data-wa-studio-msg-wrap="1"],
+  #main [role="row"]:has([data-wa-studio-bubble]),
+  #main [role="row"]:has(.message-in),
+  #main [role="row"]:has(.message-out) {
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+    overflow: visible !important;
   }
 
-  #main .message-in > div,
-  #main [data-msg-dir="in"] > div {
+  #main [data-wa-studio-bubble="in"],
+  #main .message-in > div:not(:has([data-wa-studio-bubble])),
+  #main [data-msg-dir="in"] > div:not(:has([data-wa-studio-bubble])) {
     background-color: ${msgInBg} !important;
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.055), transparent 48%) !important;
     color: ${t.incomingText} !important;
@@ -4912,11 +5286,12 @@ ${schemaVars}
     font-size: var(--wa-studio-font-size) !important;
     position: relative !important;
     overflow: visible !important;
-    transition: background-color 420ms ease, color 320ms ease, border-color 300ms ease, border-radius 240ms ease;
+    transition: background-color 320ms ease, color 280ms ease, border-color 260ms ease, border-radius 220ms ease;
   }
 
-  #main .message-out > div,
-  #main [data-msg-dir="out"] > div {
+  #main [data-wa-studio-bubble="out"],
+  #main .message-out > div:not(:has([data-wa-studio-bubble])),
+  #main [data-msg-dir="out"] > div:not(:has([data-wa-studio-bubble])) {
     background-color: ${msgOutBg} !important;
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent 48%) !important;
     color: ${t.outgoingText} !important;
@@ -4930,26 +5305,37 @@ ${schemaVars}
     font-size: var(--wa-studio-font-size) !important;
     position: relative !important;
     overflow: visible !important;
-    transition: background-color 420ms ease, color 320ms ease, border-color 300ms ease, border-radius 240ms ease;
+    transition: background-color 320ms ease, color 280ms ease, border-color 260ms ease, border-radius 220ms ease;
   }
 
-  /* Kill inner bubble shadow/border artifacts */
-  #main .message-in > div > div,
-  #main .message-out > div > div,
-  #main .message-in [data-testid="msg-container"],
-  #main .message-out [data-testid="msg-container"] {
+  /* Hide WhatsApp's sharp SVG bubble tails so glass rounded corners look crisp */
+  #main [data-testid="tail-out"],
+  #main [data-testid="tail-in"],
+  #main [data-icon="tail-out"],
+  #main [data-icon="tail-in"] {
+    opacity: 0 !important;
+  }
+
+  /* Kill inner bubble shadow/border artifacts without touching quoted-message accent bars */
+  #main [data-wa-studio-bubble] > div:not([data-testid="quoted-message"]):not(.quoted-mention):not(.wa-studio-cap),
+  #main .message-in > div > div:not([data-wa-studio-bubble]):not([data-testid="quoted-message"]),
+  #main .message-out > div > div:not([data-wa-studio-bubble]):not([data-testid="quoted-message"]) {
     border: 0 none transparent !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
     background-color: transparent !important;
   }
 
+  #main [data-wa-studio-bubble="in"] .selectable-text,
+  #main [data-wa-studio-bubble="in"] .message-text,
   #main .message-in .selectable-text,
   #main .message-in .message-text {
     color: ${t.incomingText} !important;
     font-size: var(--wa-studio-font-size) !important;
   }
 
+  #main [data-wa-studio-bubble="out"] .selectable-text,
+  #main [data-wa-studio-bubble="out"] .message-text,
   #main .message-out .selectable-text,
   #main .message-out .message-text {
     color: ${t.outgoingText} !important;
@@ -5584,6 +5970,8 @@ ${schemaVars}
   html.wa-studio-privacy #pane-side [role="row"]:hover *,
   html.wa-studio-privacy #pane-side .chat-row:hover *,
   html.wa-studio-privacy #main header:hover *,
+  html.wa-studio-privacy #main [data-wa-studio-bubble]:hover *,
+  html.wa-studio-privacy #main [data-wa-studio-msg]:hover *,
   html.wa-studio-privacy #main .message-in:hover *,
   html.wa-studio-privacy #main .message-out:hover *,
   html.wa-studio-privacy #main [data-msg-dir]:hover * {
@@ -5614,6 +6002,34 @@ ${schemaVars}
       if (!this.styleEl.isConnected) {
         (document.head || document.documentElement).appendChild(this.styleEl);
       }
+    }
+    // Unbeatable inline !important safety sync for real live WA Web 2026 bubbles (beats unlayered WA !important rules too!)
+    syncInlineBubbleStyles(tokens, enabled) {
+      const bubbles = document.querySelectorAll('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"]');
+      if (!enabled) {
+        bubbles.forEach((node) => {
+          const el = node;
+          for (const p of ["background-color", "border-radius", "border", "backdrop-filter", "-webkit-backdrop-filter", "overflow"]) {
+            el.style.removeProperty(p);
+          }
+        });
+        return;
+      }
+      const inBg = hexToRgba(tokens.incomingBg, tokens.incomingAlpha);
+      const outBg = hexToRgba(tokens.outgoingBg, tokens.outgoingAlpha);
+      const inBorder = `1px solid rgba(255, 255, 255, ${tokens.glassBorderAlpha.toFixed(3)})`;
+      const outBorder = `1px solid ${hexToRgba(tokens.accent, Math.min(0.45, tokens.glassBorderAlpha + 0.12))}`;
+      const rad = `${tokens.bubbleRadius}px`;
+      bubbles.forEach((node) => {
+        const el = node;
+        const isOut = el.getAttribute("data-wa-studio-bubble") === "out";
+        el.style.setProperty("background-color", isOut ? outBg : inBg, "important");
+        el.style.setProperty("border-radius", rad, "important");
+        el.style.setProperty("border", isOut ? outBorder : inBorder, "important");
+        el.style.setProperty("backdrop-filter", isOut ? "blur(12px) saturate(140%)" : "blur(12px) saturate(135%)", "important");
+        el.style.setProperty("-webkit-backdrop-filter", isOut ? "blur(12px) saturate(140%)" : "blur(12px) saturate(135%)", "important");
+        el.style.setProperty("overflow", "visible", "important");
+      });
     }
     updateSheenCoords(xPercent, yPercent) {
       document.documentElement.style.setProperty("--wa-studio-sheen-x", `${xPercent.toFixed(1)}%`);
@@ -5968,11 +6384,11 @@ ${schemaVars}
         bgKey = "composeBg";
         alphaKey = "composeAlpha";
         blurKey = "composeBlur";
-      } else if (target.closest('#main .message-out, [data-msg-dir="out"]')) {
+      } else if (target.closest('#main [data-wa-studio-bubble="out"], #main [data-wa-studio-msg="out"], #main .message-out, [data-msg-dir="out"]')) {
         label = "Outgoing Bubble";
         bgKey = "outgoingBg";
         alphaKey = "outgoingAlpha";
-      } else if (target.closest('#main .message-in, [data-msg-dir="in"]')) {
+      } else if (target.closest('#main [data-wa-studio-bubble="in"], #main [data-wa-studio-msg="in"], #main .message-in, [data-msg-dir="in"]')) {
         label = "Incoming Bubble";
         bgKey = "incomingBg";
         alphaKey = "incomingAlpha";
@@ -6282,7 +6698,7 @@ ${schemaVars}
         if (!this.inspectActive || !this.inspectHoverBox) return;
         const el = document.elementFromPoint(e.clientX, e.clientY);
         if (!el || el.closest(".was-popover, .was-inspect-banner")) return;
-        const target = el.closest('#main footer > div, #main .message-in > div, #main .message-out > div, #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
+        const target = el.closest('#main footer > div, #main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"], #main .message-in > div, #main .message-out > div, #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
         const r = target.getBoundingClientRect();
         this.inspectHoverBox.style.left = `${r.left}px`;
         this.inspectHoverBox.style.top = `${r.top}px`;
@@ -6295,7 +6711,7 @@ ${schemaVars}
         if (!el || el.closest(".was-popover, .was-inspect-banner")) return;
         e.preventDefault();
         e.stopPropagation();
-        const target = el.closest('#main footer, #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
+        const target = el.closest('#main footer, #main [data-wa-studio-msg="in"], #main [data-wa-studio-msg="out"], #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
         this.openSurfacePopover(target);
       }, true);
       let dragDepth = 0;
@@ -6412,6 +6828,9 @@ ${schemaVars}
   var lastAutoRotateMs = 0;
   var pendingPointer = { x: 0.5, y: 0.5, clientX: 0, clientY: 0, target: null };
   var lastRenderReport = null;
+  var sidebarHostObs = null;
+  var lastSidebarHostMode = "exact";
+  var lastBubbleTagCount = 0;
   function isVisible() {
     if (forcedHidden !== null) return !forcedHidden;
     return tabVisible;
@@ -6435,6 +6854,10 @@ ${schemaVars}
     onTokenPatch: (patch) => {
       store.commit((d) => {
         d.tokens = { ...d.tokens, ...patch };
+        if (d.scenes.activeScene !== "manual" || d.scenes.autoTimeOfDay) {
+          d.scenes.activeScene = "manual";
+          d.scenes.autoTimeOfDay = false;
+        }
       }, { scope: "style" });
     },
     onSelectorOverride: (regionKey, selector) => {
@@ -6650,14 +7073,41 @@ ${schemaVars}
     if (mr.width < 120 || mr.height < 120) return;
     mainEl.querySelectorAll("div, span").forEach((node) => {
       const el = node;
-      if (el.classList.contains("wa-studio-media-layer") || el.classList.contains("wa-studio-media-stage") || el.closest(".wa-studio-media-layer, header, footer, .message-in, .message-out, [data-msg-dir]")) return;
+      if (el.classList.contains("wa-studio-media-layer") || el.classList.contains("wa-studio-media-stage") || el.classList.contains("wa-studio-fx-canvas") || el.closest(".wa-studio-media-layer, .wa-studio-fx-canvas, header, footer, [data-wa-studio-bubble], .message-in, .message-out, [data-msg-dir]")) return;
       const r = el.getBoundingClientRect();
       if (r.width < mr.width * 0.65 || r.height < mr.height * 0.55) return;
       const cs = getComputedStyle(el);
-      if (cs.backgroundImage && cs.backgroundImage.includes("url(") || cs.maskImage && cs.maskImage.includes("url(") || cs.webkitMaskImage && cs.webkitMaskImage.includes("url(")) {
+      const hasBgImg = cs.backgroundImage && (cs.backgroundImage.includes("url(") || cs.backgroundImage.includes("gradient(")) || cs.maskImage && cs.maskImage.includes("url(") || cs.webkitMaskImage && cs.webkitMaskImage.includes("url(");
+      const bgMatch = cs.backgroundColor.match(/rgba?\(\s*\d+,\s*\d+,\s*\d+(?:,\s*([0-9.]+))?\s*\)/);
+      const bgAlpha = bgMatch ? bgMatch[1] === void 0 ? 1 : Number(bgMatch[1]) : 0;
+      const hasOpaqueBg = bgAlpha > 0.08;
+      if (!hasBgImg && !hasOpaqueBg) return;
+      const wrapsContent = Boolean(
+        el.querySelector('.message-in, .message-out, [data-id], [data-testid="msg-container"], [contenteditable="true"], header, footer, span[dir], [data-wa-studio-bubble]')
+      );
+      if (!wrapsContent && hasBgImg) {
         el.setAttribute("data-wa-studio-doodle", "1");
+      } else {
+        el.setAttribute("data-wa-studio-backdrop", "1");
       }
     });
+  }
+  function syncSidebarMediaBounds(container, mode, sideEl, navEl, focusMode) {
+    if (!container || mode === "exact" || !sideEl) {
+      media.sidebar.setBounds(null);
+      return;
+    }
+    const cRect = container.getBoundingClientRect();
+    if (focusMode) {
+      const nRect2 = navEl?.isConnected ? navEl.getBoundingClientRect() : null;
+      media.sidebar.setBounds(nRect2 ? { left: nRect2.left - cRect.left, width: nRect2.width } : { left: 0, width: 0 });
+      return;
+    }
+    const sRect = sideEl.getBoundingClientRect();
+    const nRect = navEl?.isConnected ? navEl.getBoundingClientRect() : null;
+    const leftEdge = nRect ? Math.min(nRect.left, sRect.left) : sRect.left;
+    const rightEdge = Math.max(sRect.right, nRect ? nRect.right : 0);
+    media.sidebar.setBounds({ left: leftEdge - cRect.left, width: Math.max(0, rightEdge - leftEdge) });
   }
   function syncAutoRotateTimer() {
     const mins = store.getState().fx.autoRotateMinutes || 0;
@@ -6690,12 +7140,38 @@ ${schemaVars}
       const effective = store.resolveEffective(currentChat);
       themeCompiler.apply(st, effective);
       const mainEl = selectors.query("main");
-      if (st.enabled && mainEl) tagNativeDoodleLayers(mainEl);
+      if (st.enabled && mainEl) {
+        lastBubbleTagCount = tagMessageBubbles(mainEl);
+        tagNativeDoodleLayers(mainEl);
+        themeCompiler.syncInlineBubbleStyles(effective.tokens, true);
+      } else if (!st.enabled) {
+        themeCompiler.syncInlineBubbleStyles(effective.tokens, false);
+      }
       const stageEl = mainEl || emptyStage;
       const sideEl = selectors.query("sidebar");
       const vis = isVisible();
       media.chat.applyConfig(stageEl, effective.chatMedia, st.enabled, vis);
-      media.sidebar.applyConfig(sideEl, effective.sidebarMedia, st.enabled, vis);
+      const sbTarget = selectors.findSidebarWallpaperTarget(sideEl);
+      lastSidebarHostMode = sbTarget.mode;
+      document.querySelectorAll('[data-wa-studio-side-host="1"]').forEach((el) => {
+        if (el !== sbTarget.container) el.removeAttribute("data-wa-studio-side-host");
+      });
+      if (sbTarget.container && st.enabled && effective.sidebarMedia.mode !== "none") {
+        sbTarget.container.setAttribute("data-wa-studio-side-host", "1");
+      }
+      syncSidebarMediaBounds(sbTarget.container, sbTarget.mode, sideEl, sbTarget.navRail, st.ux.focusMode);
+      media.sidebar.applyConfig(sbTarget.container, effective.sidebarMedia, st.enabled, vis);
+      if (typeof ResizeObserver !== "undefined") {
+        sidebarHostObs?.disconnect();
+        if (sbTarget.container && sideEl && effective.sidebarMedia.mode !== "none") {
+          sidebarHostObs = new ResizeObserver(() => {
+            syncSidebarMediaBounds(sbTarget.container, sbTarget.mode, sideEl, sbTarget.navRail, store.getState().ux.focusMode);
+          });
+          sidebarHostObs.observe(sbTarget.container);
+          sidebarHostObs.observe(sideEl);
+          if (sbTarget.navRail) sidebarHostObs.observe(sbTarget.navRail);
+        }
+      }
       const chamPal = store.getChameleonPalette();
       const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
       const fxSecondary = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.secondary : "#6366f1";
@@ -6830,8 +7306,19 @@ ${schemaVars}
       }
     }, true);
     let domDebounce = null;
-    const obs = new MutationObserver(() => {
-      if (domDebounce) return;
+    const obs = new MutationObserver((mutations) => {
+      const relevant = mutations.some((m) => {
+        const t = m.target;
+        if (t?.closest?.(".wa-studio-cap, .wa-studio-fx-frame, .wa-studio-fx-canvas, .wa-studio-media-layer, .was-toast, .was-popover, .was-palette")) {
+          return false;
+        }
+        if (m.type === "childList") {
+          const nodes = [...Array.from(m.addedNodes), ...Array.from(m.removedNodes)];
+          return nodes.some((n) => !(n instanceof Element && (n.className?.toString?.().includes("wa-studio-") || n.className?.toString?.().includes("was-"))));
+        }
+        return true;
+      });
+      if (!relevant || domDebounce) return;
       domDebounce = setTimeout(() => {
         domDebounce = null;
         const nextId = resolveChatIdentityFromMain().id;
@@ -6839,6 +7326,12 @@ ${schemaVars}
         if (nextId !== lastChatId) {
           renderAll("all");
         } else if (store.getState().enabled) {
+          const mainEl = selectors.query("main");
+          if (mainEl) {
+            lastBubbleTagCount = tagMessageBubbles(mainEl);
+            tagNativeDoodleLayers(mainEl);
+            themeCompiler.syncInlineBubbleStyles(eff.tokens, true);
+          }
           const stNow = store.getState();
           const pal = store.getChameleonPalette();
           const fxA = stNow.chameleon.enabled && stNow.chameleon.tintFx && pal ? pal.accent : eff.tokens.accent;
@@ -6891,7 +7384,13 @@ ${schemaVars}
         selectors: selReport,
         overlay: overlay.getStats(),
         telemetry: tel,
-        mediaList: await vault.listMeta()
+        mediaList: await vault.listMeta(),
+        domTags: {
+          sidebarHostMode: lastSidebarHostMode,
+          bubbleTagsCount: lastBubbleTagCount,
+          doodleLayersCount: document.querySelectorAll('[data-wa-studio-doodle="1"]').length,
+          backdropLayersCount: document.querySelectorAll('[data-wa-studio-backdrop="1"]').length
+        }
       };
     }
     if (type === "SET_STATE") {

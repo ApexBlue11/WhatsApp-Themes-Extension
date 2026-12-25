@@ -281,12 +281,12 @@
       sidebar: { ...DEFAULT_MEDIA_SURFACE, slides: [] }
     },
     fx: {
-      mode: "aurora",
+      mode: "snow",
       sidebarMode: "auto",
       density: 1,
       speed: 1,
       fpsCap: 60,
-      capAccumulation: 0.75,
+      capAccumulation: 0.85,
       dripChance: 0.35,
       composeAtmosphere: true,
       keywordBursts: true,
@@ -478,7 +478,7 @@
         density: typeof fxRaw.density === "number" ? clamp(fxRaw.density, 0.2, 2) : 1,
         speed: typeof fxRaw.speed === "number" ? clamp(fxRaw.speed, 0.3, 2.2) : 1,
         fpsCap: typeof fxRaw.fpsCap === "number" ? clamp(fxRaw.fpsCap, 15, 60) : 60,
-        capAccumulation: typeof fxRaw.capAccumulation === "number" ? clamp(fxRaw.capAccumulation, 0, 1) : 0.75,
+        capAccumulation: typeof fxRaw.capAccumulation === "number" ? clamp(fxRaw.capAccumulation, 0, 1) : 0.85,
         dripChance: typeof fxRaw.dripChance === "number" ? clamp(fxRaw.dripChance, 0, 1) : 0.35,
         composeAtmosphere: typeof fxRaw.composeAtmosphere === "boolean" ? fxRaw.composeAtmosphere : true,
         keywordBursts: typeof fxRaw.keywordBursts === "boolean" ? fxRaw.keywordBursts : true,
@@ -910,7 +910,18 @@
     appendUploadChunk(uploadId, index, bytes) {
       const s = this.uploadSessions.get(uploadId);
       if (!s || index < 0 || index >= s.totalChunks) return false;
-      s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      if (typeof bytes === "string") {
+        try {
+          const bin = atob(bytes);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          s.chunks[index] = arr;
+        } catch {
+          return false;
+        }
+      } else {
+        s.chunks[index] = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      }
       return true;
     }
     async commitUpload(uploadId) {
@@ -1055,10 +1066,18 @@
       })();
     }, 220);
   }
+  function bytesToBase64(bytes) {
+    let bin = "";
+    const step = 32768;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
   async function uploadFileToWaVault(file) {
     const kind = file.type.startsWith("video/") ? "video" : "image";
     const buf = new Uint8Array(await file.arrayBuffer());
-    const chunkSize = 196 * 1024;
+    const chunkSize = 256 * 1024;
     const totalChunks = Math.max(1, Math.ceil(buf.length / chunkSize));
     const uploadId = makeId("upl");
     const begin = await sendToWa({
@@ -1071,14 +1090,14 @@
     });
     if (!begin?.ok) return null;
     for (let i = 0; i < totalChunks; i++) {
-      const slice = Array.from(buf.subarray(i * chunkSize, (i + 1) * chunkSize));
-      const ok = await sendToWa({ type: "UPLOAD_CHUNK", uploadId, index: i, bytes: slice });
+      const b64 = bytesToBase64(buf.subarray(i * chunkSize, (i + 1) * chunkSize));
+      const ok = await sendToWa({ type: "UPLOAD_CHUNK", uploadId, index: i, bytes: b64 });
       if (!ok?.ok) return null;
     }
     const done = await sendToWa({ type: "UPLOAD_COMMIT", uploadId });
     return done?.ok ? done.meta : null;
   }
-  function makeSliderRow(label, value, min, max, step, fmt, onChange) {
+  function makeSliderRow(label, value, min, max, step, fmt, onChange, ctrlKey) {
     const row = document.createElement("div");
     row.className = "row";
     const lbl = document.createElement("label");
@@ -1089,6 +1108,7 @@
     input.max = String(max);
     input.step = String(step);
     input.value = String(value);
+    if (ctrlKey) input.dataset.ctrl = ctrlKey;
     const val = document.createElement("span");
     val.className = "val";
     val.textContent = fmt(value);
@@ -1100,7 +1120,7 @@
     row.append(lbl, input, val);
     return row;
   }
-  function makeColorRow(label, value, onChange) {
+  function makeColorRow(label, value, onChange, ctrlKey) {
     const row = document.createElement("div");
     row.className = "row";
     const lbl = document.createElement("label");
@@ -1114,6 +1134,7 @@
     const input = document.createElement("input");
     input.type = "color";
     input.value = value;
+    if (ctrlKey) input.dataset.ctrl = ctrlKey;
     input.oninput = () => {
       hex.textContent = input.value;
       onChange(input.value);
@@ -1122,7 +1143,7 @@
     row.append(lbl, wrap);
     return row;
   }
-  function makeCheckRow(label, checked, onChange) {
+  function makeCheckRow(label, checked, onChange, ctrlKey) {
     const row = document.createElement("div");
     row.className = "row";
     const lbl = document.createElement("label");
@@ -1131,6 +1152,7 @@
     cb.type = "checkbox";
     cb.checked = checked;
     cb.style.accentColor = "#38d9a9";
+    if (ctrlKey) cb.dataset.ctrl = ctrlKey;
     cb.onchange = () => onChange(cb.checked);
     row.append(lbl, cb);
     return row;
@@ -1226,6 +1248,10 @@
     el.appendChild(chamCard);
     const patchTok = (k, v) => {
       state.tokens[k] = v;
+      if (state.scenes.activeScene !== "manual" || state.scenes.autoTimeOfDay) {
+        state.scenes.activeScene = "manual";
+        state.scenes.autoTimeOfDay = false;
+      }
       void commitAndSync(false);
     };
     const renderSchemaGroup = (group, title) => {
@@ -1235,13 +1261,14 @@
       card.innerHTML = `<div class="card-title">${title}</div>`;
       for (const ctrl of CONTROL_SCHEMA.filter((c) => c.group === group)) {
         const cur = state.tokens[ctrl.key];
+        const keyAttr = `token.${ctrl.key}`;
         if (ctrl.type === "color") {
-          card.appendChild(makeColorRow(ctrl.label, String(cur), (v) => patchTok(ctrl.key, v)));
+          card.appendChild(makeColorRow(ctrl.label, String(cur), (v) => patchTok(ctrl.key, v), keyAttr));
         } else if (ctrl.type === "boolean") {
-          card.appendChild(makeCheckRow(ctrl.label, Boolean(cur), (v) => patchTok(ctrl.key, v)));
+          card.appendChild(makeCheckRow(ctrl.label, Boolean(cur), (v) => patchTok(ctrl.key, v), keyAttr));
         } else {
           const fmt = (v) => ctrl.unit === "%" ? `${Math.round(v * 100)}%` : ctrl.unit === "px" ? `${v}px` : ctrl.unit === "x" ? `${v.toFixed(2)}x` : v.toFixed(2);
-          card.appendChild(makeSliderRow(ctrl.label, Number(cur), ctrl.min, ctrl.max, ctrl.step, fmt, (v) => patchTok(ctrl.key, v)));
+          card.appendChild(makeSliderRow(ctrl.label, Number(cur), ctrl.min, ctrl.max, ctrl.step, fmt, (v) => patchTok(ctrl.key, v), keyAttr));
         }
       }
       return card;
@@ -1258,6 +1285,7 @@
     modeRow.className = "row";
     modeRow.innerHTML = "<label>Mode</label>";
     const modeSel = document.createElement("select");
+    modeSel.dataset.ctrl = `media.${surface}.mode`;
     for (const m of ["none", "image", "video", "slideshow"]) {
       const o = document.createElement("option");
       o.value = m;
@@ -1274,7 +1302,14 @@
     card.appendChild(modeRow);
     const handleBatchUpload = async (rawFiles) => {
       const files = rawFiles.filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"));
-      if (!files.length) return;
+      if (!files.length) {
+        setStatus("No supported image/video files selected.");
+        return;
+      }
+      if (connState !== "connected") {
+        setStatus("Open & reload web.whatsapp.com before uploading wallpapers.");
+        return;
+      }
       setStatus(`Uploading ${files.length} file(s) into OPFS/IDB vault\u2026`);
       const ids = [];
       let firstVid = null;
@@ -1285,7 +1320,12 @@
           else ids.push(meta.id);
         }
       }
-      if (firstVid && files.length === 1) {
+      const storedCount = ids.length + (firstVid ? 1 : 0);
+      if (storedCount === 0) {
+        setStatus("Upload failed \u2014 reload web.whatsapp.com and try again.");
+        return;
+      }
+      if (firstVid && ids.length === 0) {
         cfg.mode = "video";
         cfg.videoId = firstVid;
       } else if (ids.length === 1) {
@@ -1297,12 +1337,13 @@
       }
       await commitAndSync(true);
       renderMediaPane();
-      setStatus(`Stored ${ids.length + (firstVid ? 1 : 0)} binary asset(s) in vault.`);
+      setStatus(`Stored ${storedCount} asset(s) to ${surface} surface.`);
     };
     const fileInput = document.createElement("input");
     fileInput.type = "file";
     fileInput.multiple = true;
     fileInput.accept = "image/*,video/*";
+    fileInput.dataset.filePicker = surface;
     fileInput.style.display = "none";
     fileInput.onchange = () => {
       void handleBatchUpload(Array.from(fileInput.files || []));
@@ -1333,6 +1374,7 @@
     fitRow.className = "row";
     fitRow.innerHTML = "<label>Fit mode</label>";
     const fitSel = document.createElement("select");
+    fitSel.dataset.ctrl = `media.${surface}.fit`;
     for (const [val, txt] of [["auto-trim", "Smart Auto-Trim"], ["cover", "Full-Bleed Cover"]]) {
       const o = document.createElement("option");
       o.value = val;
@@ -1350,35 +1392,35 @@
       makeSliderRow("Zoom", cfg.zoom, 100, 200, 2, (v) => `${v}%`, (v) => {
         cfg.zoom = v;
         void commitAndSync(false);
-      }),
+      }, `media.${surface}.zoom`),
       makeSliderRow("Dim", cfg.dim, 0, 0.85, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => {
         cfg.dim = v;
         void commitAndSync(false);
-      }),
+      }, `media.${surface}.dim`),
       makeSliderRow("Blur", cfg.blur, 0, 24, 1, (v) => `${v}px`, (v) => {
         cfg.blur = v;
         void commitAndSync(false);
-      }),
+      }, `media.${surface}.blur`),
       makeSliderRow("Interval (s)", cfg.intervalSec, 2, 120, 1, (v) => `${v}s`, (v) => {
         cfg.intervalSec = v;
         void commitAndSync(false);
-      }),
+      }, `media.${surface}.intervalSec`),
       makeSliderRow("Crossfade (ms)", cfg.transitionMs, 0, 2500, 50, (v) => `${v}`, (v) => {
         cfg.transitionMs = v;
         void commitAndSync(false);
-      }),
+      }, `media.${surface}.transitionMs`),
       makeCheckRow("Shuffle slides", cfg.shuffle, (v) => {
         cfg.shuffle = v;
         void commitAndSync(true);
-      }),
+      }, `media.${surface}.shuffle`),
       makeCheckRow("Blur overscan", cfg.blurOverscan, (v) => {
         cfg.blurOverscan = v;
         void commitAndSync(true);
-      }),
+      }, `media.${surface}.blurOverscan`),
       makeCheckRow("Pause when hidden", cfg.pauseWhenHidden, (v) => {
         cfg.pauseWhenHidden = v;
         void commitAndSync(true);
-      })
+      }, `media.${surface}.pauseWhenHidden`)
     );
     const btnRow = document.createElement("div");
     btnRow.className = "grid-2";
@@ -1406,6 +1448,22 @@
   function renderMediaPane() {
     const el = document.getElementById("pane-media");
     el.innerHTML = "";
+    const chat = diag?.chat;
+    if (chat?.id && state.chats[chat.id]?.media) {
+      const warn = document.createElement("div");
+      warn.className = "rule-item";
+      warn.innerHTML = `<div class="muted" style="color:#fbbf24;">This chat (${escHtml(chat.displayName || chat.id)}) has its own wallpaper override.</div>`;
+      const clr = document.createElement("button");
+      clr.className = "chip-btn";
+      clr.textContent = "Reset This Chat Wallpaper to Global";
+      clr.onclick = async () => {
+        await sendToWa({ type: "SET_CHAT_OVERRIDE", chatId: chat.id, override: { media: null } });
+        await refreshDiag();
+        renderMediaPane();
+      };
+      warn.appendChild(clr);
+      el.appendChild(warn);
+    }
     el.appendChild(buildMediaSurfaceCard("chat", "Chat Background / Video / Slideshow"));
     el.appendChild(buildMediaSurfaceCard("sidebar", "Sidebar Background / Slideshow"));
     const vCard = document.createElement("div");
@@ -1419,6 +1477,36 @@
         const row = document.createElement("div");
         row.className = "media-item";
         row.innerHTML = `<span>${m.kind === "video" ? "\u{1F3AC}" : "\u{1F5BC}"} ${escHtml(m.name)} (${formatBytes(m.size)} \xB7 ${m.storage.toUpperCase()})</span>`;
+        const useChat = document.createElement("button");
+        useChat.className = "chip-btn";
+        useChat.style.padding = "2px 5px";
+        useChat.textContent = "Chat";
+        useChat.title = "Apply to Chat Background";
+        useChat.onclick = () => {
+          if (m.kind === "video") {
+            state.media.chat.mode = "video";
+            state.media.chat.videoId = m.id;
+          } else {
+            state.media.chat.mode = "image";
+            state.media.chat.mediaId = m.id;
+          }
+          void commitAndSync(true).then(() => renderMediaPane());
+        };
+        const useSide = document.createElement("button");
+        useSide.className = "chip-btn";
+        useSide.style.padding = "2px 5px";
+        useSide.textContent = "Side";
+        useSide.title = "Apply to Sidebar Background";
+        useSide.onclick = () => {
+          if (m.kind === "video") {
+            state.media.sidebar.mode = "video";
+            state.media.sidebar.videoId = m.id;
+          } else {
+            state.media.sidebar.mode = "image";
+            state.media.sidebar.mediaId = m.id;
+          }
+          void commitAndSync(true).then(() => renderMediaPane());
+        };
         const del = document.createElement("button");
         del.className = "btn-danger";
         del.style.padding = "2px 6px";
@@ -1428,7 +1516,7 @@
           await refreshDiag();
           renderMediaPane();
         };
-        row.appendChild(del);
+        row.append(useChat, useSide, del);
         vCard.appendChild(row);
       }
     }
@@ -1498,51 +1586,51 @@
       makeSliderRow("Density", state.fx.density, 0.2, 2, 0.1, (v) => `${v.toFixed(1)}\xD7`, (v) => {
         state.fx.density = v;
         void commitAndSync(false);
-      }),
+      }, "fx.density"),
       makeSliderRow("Speed", state.fx.speed, 0.3, 2.2, 0.1, (v) => `${v.toFixed(1)}\xD7`, (v) => {
         state.fx.speed = v;
         void commitAndSync(false);
-      }),
+      }, "fx.speed"),
       makeSliderRow("FPS cap", state.fx.fpsCap, 15, 60, 5, (v) => `${v}`, (v) => {
         state.fx.fpsCap = v;
         void commitAndSync(false);
-      }),
+      }, "fx.fpsCap"),
       makeSliderRow("Cap / frost pile-up", state.fx.capAccumulation, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => {
         state.fx.capAccumulation = v;
         void commitAndSync(false);
-      }),
+      }, "fx.capAccumulation"),
       makeSliderRow("Shed / drip rate", state.fx.dripChance, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => {
         state.fx.dripChance = v;
         void commitAndSync(false);
-      }),
+      }, "fx.dripChance"),
       makeCheckRow("Auto-match FX to wallpaper", state.fx.autoMatchWallpaper, (v) => {
         state.fx.autoMatchWallpaper = v;
         void commitAndSync(true);
-      }),
+      }, "fx.autoMatchWallpaper"),
       makeCheckRow("Compose bar edge FX", state.fx.composeAtmosphere, (v) => {
         state.fx.composeAtmosphere = v;
         void commitAndSync(true);
-      }),
+      }, "fx.composeAtmosphere"),
       makeCheckRow("Off-thread Worker", state.fx.preferWorker, (v) => {
         state.fx.preferWorker = v;
         void commitAndSync(true);
-      }),
+      }, "fx.preferWorker"),
       makeCheckRow("Keyword bursts", state.fx.keywordBursts, (v) => {
         state.fx.keywordBursts = v;
         void commitAndSync(true);
-      }),
+      }, "fx.keywordBursts"),
       makeCheckRow("Enter send pulse", state.fx.enterPulse, (v) => {
         state.fx.enterPulse = v;
         void commitAndSync(true);
-      }),
+      }, "fx.enterPulse"),
       makeCheckRow("Typing wave dots", state.fx.typingWave, (v) => {
         state.fx.typingWave = v;
         void commitAndSync(true);
-      }),
+      }, "fx.typingWave"),
       makeCheckRow("Chat enter anim", state.fx.chatEnterAnim, (v) => {
         state.fx.chatEnterAnim = v;
         void commitAndSync(true);
-      })
+      }, "fx.chatEnterAnim")
     );
     const rotRow = document.createElement("div");
     rotRow.className = "row";
@@ -1597,11 +1685,11 @@
       makeSliderRow("Volume", state.audio.volume, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => {
         state.audio.volume = v;
         void commitAndSync(false);
-      }),
+      }, "audio.volume"),
       makeCheckRow("Auto-duck on voice notes", state.audio.autoDuck, (v) => {
         state.audio.autoDuck = v;
         void commitAndSync(true);
-      })
+      }, "audio.autoDuck")
     );
     el.appendChild(audCard);
   }
@@ -2037,9 +2125,22 @@
         void refreshDiag().then(() => renderActiveTab());
       }
     });
+    const flushOnClose = () => {
+      if (persistTimer || previewTimer) {
+        flushTimers();
+        void sendToWa({ type: "SET_STATE", state, scope: "all", recordHistory: true });
+        void chrome.storage.local.set({ [STORAGE_KEYS.STATE]: state });
+      }
+    };
+    window.addEventListener("pagehide", flushOnClose);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flushOnClose();
+    });
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes[STORAGE_KEYS.STATE]?.newValue) {
-        state = sanitizeState(changes[STORAGE_KEYS.STATE].newValue);
+      const incoming = changes[STORAGE_KEYS.STATE]?.newValue;
+      if (area === "local" && incoming && !persistTimer && !previewTimer) {
+        if (typeof incoming.updatedAt === "number" && incoming.updatedAt === state.updatedAt) return;
+        state = sanitizeState(incoming);
         renderHeader();
       }
     });

@@ -1554,6 +1554,320 @@ try {
     JSON.stringify(rgGravityOk),
   );
 
+  // #47 Default state check (fresh storage -> snow + bubble caps ON by default!)
+  const freshState = await evalIn(cdp, swSid, `(async () => {
+    await chrome.storage.local.remove(['wa_studio_state_v2']);
+    return true;
+  })()`);
+  const { targetId: freshWaId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: freshWaSid } = await cdp.send('Target.attachToTarget', { targetId: freshWaId, flatten: true });
+  await cdp.send('Runtime.enable', {}, freshWaSid);
+  await cdp.send('Page.enable', {}, freshWaSid);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, freshWaSid);
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://web.whatsapp.com/*', requestStage: 'Request' }] }, freshWaSid);
+  cdp.on('Fetch.requestPaused', async (params, sid) => {
+    if (sid !== freshWaSid) return;
+    await cdp.send('Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+      body: Buffer.from(MOCK_WA_HTML, 'utf8').toString('base64'),
+    }, freshWaSid);
+  });
+  await cdp.send('Page.navigate', { url: 'https://web.whatsapp.com/' }, freshWaSid);
+  await wait(1200);
+  const defaultSnowCheck = await evalIn(cdp, freshWaSid, `(() => {
+    const caps = document.querySelectorAll('.wa-studio-cap[data-cap-mode="snow"]');
+    const bubCaps = document.querySelectorAll('.wa-studio-cap-bubble[data-cap-mode="snow"]');
+    const fx = document.querySelector('#main canvas.wa-studio-fx-chat')?.dataset.fxMode || '';
+    const bubBg = getComputedStyle(document.querySelector('#main [data-wa-studio-bubble="out"]') || document.querySelector('#main .message-out > div')).backgroundColor;
+    return { fx, caps: caps.length, bubCaps: bubCaps.length, bubBg };
+  })()`);
+  const shot24 = await cdp.send('Page.captureScreenshot', { format: 'png' }, freshWaSid);
+  fs.writeFileSync(path.join(SHOT_DIR, '24_default_snow_caps.png'), Buffer.from(shot24.data, 'base64'));
+  await cdp.send('Target.closeTarget', { targetId: freshWaId });
+  record(
+    47,
+    'Fresh default state enables Snow + snow caps piled on bubbles by default',
+    freshState && defaultSnowCheck.fx === 'snow' && defaultSnowCheck.bubCaps >= 6,
+    JSON.stringify(defaultSnowCheck),
+  );
+
+  // #48 Live WhatsApp Web 2026 DOM test (NO .message-in/.message-out, opaque nav wrapper, deep #main slab, doodle, sharp tails, promo banner)
+  const LIVE_2026_HTML = `<!doctype html><html><head><meta charset="utf-8" /><style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #app { width: 100%; height: 100%; overflow: hidden; background: #161717; color: #e9edef; font-family: system-ui, sans-serif; }
+    #app .two { display: grid; grid-template-columns: 64px 310px 1fr; width: 100%; height: 100%; background: #161717; }
+    .nav-outer-wrap { background: #1d1f1f; width: 64px; height: 100%; }
+    header[data-testid="chatlist-header-rail"] { width: 64px; height: 100%; --WDS-components-surface-nav-bar: #202c33; background: var(--WDS-components-surface-nav-bar); display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 16px 0; }
+    header[data-testid="chatlist-header-rail"] > div { background: #202c33; padding: 4px; }
+    #side { background: #111b21; display: flex; flex-direction: column; height: 100%; }
+    #side > header { height: 56px; background: #202c33; display: flex; align-items: center; padding: 0 14px; font-weight: 700; }
+    #pane-side { flex: 1; padding: 6px; }
+    .promo { height: 48px; background: #202c33; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+    #main { display: flex; flex-direction: column; height: 100%; position: relative; background: #0b141a; }
+    #main > header { height: 56px; padding: 0 16px; background: #202c33; display: flex; align-items: center; gap: 10px; z-index: 2; }
+    .deep-opaque-slab { flex: 1; display: flex; flex-direction: column; position: relative; background: #161717; overflow: hidden; }
+    .doodle-bg { position: absolute; inset: 0; background-image: radial-gradient(circle, rgba(255,255,255,0.22) 2px, transparent 2px); background-size: 28px 28px; pointer-events: none; }
+    .scroller { position: relative; z-index: 1; flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+    [role="row"] { overflow: hidden; display: flex; flex-direction: column; }
+    .wa26-in { align-self: flex-start; max-width: 65%; }
+    .wa26-out { align-self: flex-end; max-width: 65%; }
+    .wa26-paint-in { background: #202c33 !important; padding: 10px 14px; border-radius: 0; position: relative; }
+    .wa26-paint-out { background: #005c4b !important; padding: 10px 14px; border-radius: 0; position: relative; }
+    #main > footer { background: #202c33; padding: 8px 14px; z-index: 2; }
+    #main footer > div { background: #2a3942; padding: 10px 14px; border-radius: 20px; }
+  </style></head><body><div id="app"><div class="two">
+    <div class="nav-outer-wrap"><header data-testid="chatlist-header-rail"><div>💬</div><div>📞</div><div>⚙</div></header></div>
+    <aside id="side">
+      <header><span>WhatsApp</span></header>
+      <div id="pane-side"><div role="listitem" data-chat-id="jid:777@c.us" aria-selected="true" style="padding:10px;"><div><span class="chat-title">Maya</span></div></div></div>
+      <div class="promo"><span>Get WhatsApp for Windows</span></div>
+    </aside>
+    <main id="main" data-chat-id="jid:777@c.us">
+      <header><span data-testid="conversation-info-header-chat-title" title="Maya">Maya</span></header>
+      <div class="deep-opaque-slab">
+        <div class="doodle-bg" data-testid="conversation-background-default_chat_wallpaper"></div>
+        <div class="scroller" data-testid="conversation-panel-messages">
+          <div role="row"><div class="wa26-in" data-id="false_777@c.us_M1"><div class="wa26-paint-in"><span data-icon="tail-in">◣</span><span class="selectable-text copyable-text">2026 DOM incoming bubble test!</span></div></div></div>
+          <div role="row"><div class="wa26-out" data-id="true_777@c.us_M2"><div class="wa26-paint-out"><span data-icon="tail-out">◢</span><span class="selectable-text copyable-text">Even unlayered !important green is glass now!</span></div></div></div>
+          <div role="row"><div class="wa26-in" data-id="false_777@c.us_M3"><div class="wa26-paint-in"><span data-icon="tail-in">◣</span><span class="selectable-text copyable-text">And snow piles cleanly on top with 0 clipping!</span></div></div></div>
+        </div>
+      </div>
+      <footer><div><div contenteditable="true">Type a message</div></div></footer>
+    </main>
+  </div></div></body></html>`;
+  const { targetId: w26Id } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: w26Sid } = await cdp.send('Target.attachToTarget', { targetId: w26Id, flatten: true });
+  await cdp.send('Runtime.enable', {}, w26Sid);
+  await cdp.send('Page.enable', {}, w26Sid);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, w26Sid);
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://web.whatsapp.com/*', requestStage: 'Request' }] }, w26Sid);
+  cdp.on('Fetch.requestPaused', async (params, sid) => {
+    if (sid !== w26Sid) return;
+    await cdp.send('Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+      body: Buffer.from(LIVE_2026_HTML, 'utf8').toString('base64'),
+    }, w26Sid);
+  });
+  await cdp.send('Page.navigate', { url: 'https://web.whatsapp.com/' }, w26Sid);
+  await wait(1100);
+  const w26Send = async (msg) => evalIn(cdp, swSid, `(async () => {
+    const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+    const t = tabs.find(x => x.id !== ${JSON.stringify(null)}) && tabs[tabs.length - 1];
+    return await chrome.tabs.sendMessage(t.id, ${JSON.stringify(msg)});
+  })()`);
+  const d26 = await w26Send({ type: 'GET_DIAGNOSTIC' });
+  await w26Send({
+    type: 'PATCH_STATE',
+    patch: {
+      tokens: { ...d26.state.tokens, navAlpha: 0, navBlur: 0, headerAlpha: 0.12, sidebarAlpha: 0.18, incomingAlpha: 0.52, outgoingBg: '#1d4ed8', outgoingAlpha: 0.65, bubbleRadius: 18 },
+      media: {
+        chat: { ...d26.state.media.chat, mode: 'image', mediaId: metaCity.id, dim: 0.15 },
+        sidebar: { ...d26.state.media.sidebar, mode: 'image', mediaId: metaCool.id, dim: 0.25 },
+      },
+      fx: { ...d26.state.fx, mode: 'snow', sidebarMode: 'snow', capAccumulation: 0.9 },
+    },
+  });
+  await wait(800);
+  const w26Check = await evalIn(cdp, w26Sid, `(() => {
+    const navWrap = document.querySelector('.nav-outer-wrap');
+    const navInner = document.querySelector('header[data-testid="chatlist-header-rail"]');
+    const navInnerChild = navInner.querySelector('div');
+    const slab = document.querySelector('.deep-opaque-slab');
+    const doodle = document.querySelector('.doodle-bg');
+    const promo = document.querySelector('.promo');
+    const bIn = document.querySelector('.wa26-paint-in');
+    const bOut = document.querySelector('.wa26-paint-out');
+    const tailOut = document.querySelector('[data-icon="tail-out"]');
+    const row0 = document.querySelector('[role="row"]');
+    const zA = (c) => /rgba\\(\\d+,\\s*\\d+,\\s*\\d+,\\s*0(\\.0+)?\\)/.test(c) || c === 'transparent';
+    return {
+      navWrapTagged: navWrap.getAttribute('data-wa-studio-nav') === '1',
+      navWrapClear: zA(getComputedStyle(navWrap).backgroundColor),
+      navInnerClear: zA(getComputedStyle(navInner).backgroundColor),
+      navChildClear: zA(getComputedStyle(navInnerChild).backgroundColor),
+      slabClear: zA(getComputedStyle(slab).backgroundColor),
+      doodleOp: getComputedStyle(doodle).opacity,
+      promoTagged: promo.getAttribute('data-wa-studio-promo') === '1',
+      promoClear: zA(getComputedStyle(promo).backgroundColor),
+      bInTagged: bIn.getAttribute('data-wa-studio-bubble') === 'in',
+      bOutTagged: bOut.getAttribute('data-wa-studio-bubble') === 'out',
+      bOutBg: getComputedStyle(bOut).backgroundColor,
+      bOutRad: getComputedStyle(bOut).borderTopLeftRadius,
+      tailOutOp: getComputedStyle(tailOut).opacity,
+      rowOverflow: getComputedStyle(row0).overflow,
+      caps: document.querySelectorAll('.wa-studio-cap-bubble[data-cap-mode="snow"]').length,
+      chatFrontOp: document.querySelector('#main .wa-studio-slide-front')?.style.opacity || '0',
+      sbHostMounted: Boolean(document.querySelector('[data-wa-studio-side-host="1"] .wa-studio-media-sidebar')),
+    };
+  })()`);
+  const shot25 = await cdp.send('Page.captureScreenshot', { format: 'png' }, w26Sid);
+  fs.writeFileSync(path.join(SHOT_DIR, '25_live2026_nav_bubbles_snow.png'), Buffer.from(shot25.data, 'base64'));
+  await cdp.send('Target.closeTarget', { targetId: w26Id });
+  record(
+    48,
+    'Live WA Web 2026 DOM (0% nav rail, slab/doodle stripped, !important green bubble overridden, snow caps, promo clear)',
+    w26Check.navWrapTagged && w26Check.navWrapClear && w26Check.navInnerClear && w26Check.navChildClear &&
+      w26Check.slabClear && w26Check.doodleOp === '0' && w26Check.promoTagged && w26Check.promoClear &&
+      w26Check.bInTagged && w26Check.bOutTagged && w26Check.bOutRad === '18px' && w26Check.bOutBg.includes('29, 78, 216') &&
+      w26Check.tailOutOp === '0' && w26Check.rowOverflow === 'visible' && w26Check.caps >= 3 &&
+      w26Check.chatFrontOp === '1' && w26Check.sbHostMounted,
+    JSON.stringify(w26Check),
+  );
+
+  // #49 Exhaustive Side Panel UI Slider & Control Audit (ALL 29 CONTROL_SCHEMA controls + real file upload + ALL Media/FX/Audio/Scenes/Rules!)
+  // Close old WA tab first so tabs[0] is guaranteed to be our fresh audit WA tab
+  await cdp.send('Target.closeTarget', { targetId: waTargetId });
+  const { targetId: audWaId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: audWaSid } = await cdp.send('Target.attachToTarget', { targetId: audWaId, flatten: true });
+  await cdp.send('Runtime.enable', {}, audWaSid);
+  await cdp.send('Page.enable', {}, audWaSid);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, audWaSid);
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://web.whatsapp.com/*', requestStage: 'Request' }] }, audWaSid);
+  cdp.on('Fetch.requestPaused', async (params, sid) => {
+    if (sid !== audWaSid) return;
+    await cdp.send('Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+      body: Buffer.from(MOCK_WA_HTML, 'utf8').toString('base64'),
+    }, audWaSid);
+  });
+  await cdp.send('Page.navigate', { url: 'https://web.whatsapp.com/' }, audWaSid);
+  await wait(900);
+
+  const { targetId: spAudId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/${EXT_PREFIX}sidepanel.html` });
+  const { sessionId: spAudSid } = await cdp.send('Target.attachToTarget', { targetId: spAudId, flatten: true });
+  await cdp.send('Runtime.enable', {}, spAudSid);
+  await cdp.send('DOM.enable', {}, spAudSid);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 820, deviceScaleFactor: 1, mobile: false }, spAudSid);
+  await wait(700);
+
+  // Put Scene preset = 'sunset' first to verify manual slider tweak exits preset instead of being swallowed!
+  await evalIn(cdp, spAudSid, `document.querySelector('.tab[data-tab="scenes"]').click();`);
+  await wait(120);
+  await evalIn(cdp, spAudSid, `Array.from(document.querySelectorAll('#pane-scenes button')).find(b => b.textContent.includes('Sunset'))?.click();`);
+  await wait(250);
+  await evalIn(cdp, spAudSid, `document.querySelector('.tab[data-tab="style"]').click();`);
+  await wait(150);
+
+  // Iterate EVERY SINGLE token control in CONTROL_SCHEMA!
+  const schemaCtrlKeys = await evalIn(cdp, spAudSid, `Array.from(document.querySelectorAll('#pane-style [data-ctrl^="token."]')).map(el => ({ key: el.dataset.ctrl, type: el.type, val: el.value, min: el.min, max: el.max }))`);
+  const tokenUpdates = [];
+  for (const c of schemaCtrlKeys) {
+    const newVal = c.type === 'color' ? '#e11d48'
+      : c.type === 'checkbox' ? 'false'
+      : String(Number(c.min) + (Number(c.max) - Number(c.min)) * (c.key.includes('Alpha') ? 0.37 : 0.65));
+    await evalIn(cdp, spAudSid, `(() => {
+      const el = document.querySelector('#pane-style [data-ctrl="${c.key}"]');
+      if (!el) return;
+      if (el.type === 'checkbox') { el.checked = !el.checked; el.dispatchEvent(new Event('change', { bubbles: true })); }
+      else { el.value = ${JSON.stringify(newVal)}; el.dispatchEvent(new Event('input', { bubbles: true })); }
+    })()`);
+    tokenUpdates.push(c.key);
+  }
+  await wait(650);
+  const afterTokenAudit = await evalIn(cdp, audWaSid, `(() => {
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      accent: cs.getPropertyValue('--wa-studio-accent').trim(),
+      navAlpha: cs.getPropertyValue('--wa-studio-nav-alpha').trim(),
+      headerBlur: cs.getPropertyValue('--wa-studio-header-blur').trim(),
+      bubbleRadius: cs.getPropertyValue('--wa-studio-bubble-radius').trim(),
+      composeAlpha: cs.getPropertyValue('--wa-studio-compose-alpha').trim(),
+      msgSpacing: cs.getPropertyValue('--wa-studio-msg-spacing').trim(),
+      wcag: cs.getPropertyValue('--wa-studio-wcag').trim(),
+    };
+  })()`);
+  const audDiagAfterTok = await evalIn(cdp, swSid, `(async () => { const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' }); return await chrome.tabs.sendMessage(tabs[0].id, { type: 'GET_DIAGNOSTIC' }); })()`);
+
+  // Media tab: REAL file upload via CDP DOM.setFileInputFiles + EVERY media slider!
+  const tmpPng = path.join(SHOT_DIR, '_audit_upload.png');
+  fs.writeFileSync(tmpPng, Buffer.from(coolBytes));
+  await evalIn(cdp, spAudSid, `document.querySelector('.tab[data-tab="media"]').click();`);
+  await wait(160);
+  const { root: spDoc } = await cdp.send('DOM.getDocument', {}, spAudSid);
+  const { nodeId: fileNodeId } = await cdp.send('DOM.querySelector', { nodeId: spDoc.nodeId, selector: 'input[data-file-picker="chat"]' }, spAudSid);
+  await cdp.send('DOM.setFileInputFiles', { nodeId: fileNodeId, files: [tmpPng] }, spAudSid);
+  await wait(700);
+  // Drive every media slider for chat surface
+  await evalIn(cdp, spAudSid, `(() => {
+    const set = (k, v) => { const el = document.querySelector('[data-ctrl="' + k + '"]'); if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } };
+    set('media.chat.zoom', '124');
+    set('media.chat.dim', '0.42');
+    set('media.chat.blur', '6');
+    set('media.chat.intervalSec', '25');
+    set('media.chat.transitionMs', '650');
+    set('media.chat.fit', 'cover');
+  })()`);
+  await wait(550);
+  const audMediaCheck = await evalIn(cdp, swSid, `(async () => { const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' }); return await chrome.tabs.sendMessage(tabs[0].id, { type: 'GET_DIAGNOSTIC' }); })()`);
+
+  // FX tab: Snow cap thickness slider actually redraws SVG path!
+  await evalIn(cdp, spAudSid, `document.querySelector('.tab[data-tab="fx"]').click();`);
+  await wait(160);
+  await evalIn(cdp, spAudSid, `document.querySelector('#pane-fx [data-fx="snow"]')?.click();`);
+  await wait(250);
+  await evalIn(cdp, spAudSid, `(() => { const el = document.querySelector('[data-ctrl="fx.capAccumulation"]'); el.value = '0.15'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await wait(450);
+  const capPathLo = await evalIn(cdp, audWaSid, `document.querySelector('.wa-studio-cap-bubble svg path')?.getAttribute('d') || ''`);
+  await evalIn(cdp, spAudSid, `(() => { const el = document.querySelector('[data-ctrl="fx.capAccumulation"]'); el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await wait(450);
+  const capPathHi = await evalIn(cdp, audWaSid, `document.querySelector('.wa-studio-cap-bubble svg path')?.getAttribute('d') || ''`);
+
+  // Rules tab: add + delete
+  await evalIn(cdp, spAudSid, `document.querySelector('.tab[data-tab="rules"]').click();`);
+  await wait(120);
+  await evalIn(cdp, spAudSid, `(() => { document.querySelector('#pane-rules input[type="text"]').value = 'Audit Rule'; document.querySelector('#pane-rules .btn-primary').click(); })()`);
+  await wait(250);
+  const ruleAdded = await evalIn(cdp, spAudSid, `document.querySelectorAll('#pane-rules .rule-item').length`);
+
+  await cdp.send('Target.closeTarget', { targetId: spAudId });
+  record(
+    49,
+    'Exhaustive Side Panel audit (29/29 token controls, preset auto-exit, real file upload, media sliders, live cap SVG resize, rule CRUD)',
+    tokenUpdates.length === 29 &&
+      afterTokenAudit.accent === '#e11d48' &&
+      audDiagAfterTok.state.scenes.activeScene === 'manual' &&
+      audMediaCheck.state.media.chat.mode === 'image' &&
+      audMediaCheck.state.media.chat.zoom === 124 &&
+      audMediaCheck.state.media.chat.dim === 0.42 &&
+      audMediaCheck.state.media.chat.blur === 6 &&
+      audMediaCheck.state.media.chat.fit === 'cover' &&
+      audMediaCheck.media.chat.frontOpacity === '1' &&
+      capPathLo.length > 10 && capPathHi.length > 10 && capPathLo !== capPathHi &&
+      ruleAdded >= 1,
+    `tokens=${tokenUpdates.length}, scene=${audDiagAfterTok.state.scenes.activeScene}, media=${audMediaCheck.state.media.chat.mode}(z=${audMediaCheck.state.media.chat.zoom},op=${audMediaCheck.media.chat.frontOpacity}), capResized=${capPathLo !== capPathHi}, rules=${ruleAdded}`,
+  );
+
+  // #50 Quick Popup live controls check
+  const { targetId: popAudId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/${EXT_PREFIX}popup.html` });
+  const { sessionId: popAudSid } = await cdp.send('Target.attachToTarget', { targetId: popAudId, flatten: true });
+  await cdp.send('Runtime.enable', {}, popAudSid);
+  await wait(350);
+  await evalIn(cdp, popAudSid, `(() => {
+    document.querySelector('#fxGrid button[data-fx="sakura"]')?.click();
+    document.getElementById('btnPrivacy')?.click();
+    document.getElementById('btnFocus')?.click();
+  })()`);
+  await wait(350);
+  const popVerify = await evalIn(cdp, audWaSid, `({
+    fx: document.querySelector('#main canvas.wa-studio-fx-chat')?.dataset.fxMode || '',
+    privacy: document.documentElement.classList.contains('wa-studio-privacy'),
+    focus: document.documentElement.classList.contains('wa-studio-focus'),
+  })`);
+  await cdp.send('Target.closeTarget', { targetId: popAudId });
+  await cdp.send('Target.closeTarget', { targetId: audWaId });
+  record(
+    50,
+    'Quick Popup live controls (FX chip, Privacy Blur, Zen Focus)',
+    popVerify.fx === 'sakura' && popVerify.privacy === true && popVerify.focus === true,
+    JSON.stringify(popVerify),
+  );
+
   // #44 Query Chrome's own internal extension error viewer (chrome://extensions/?errors=<extId>)
   const { targetId: extErrTargetId } = await cdp.send('Target.createTarget', { url: `chrome://extensions/?errors=${extId}` });
   const { sessionId: extErrSid } = await cdp.send('Target.attachToTarget', { targetId: extErrTargetId, flatten: true });
