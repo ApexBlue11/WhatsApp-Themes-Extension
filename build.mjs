@@ -105,8 +105,11 @@ for (const sz of [16, 48, 128]) {
   writeIconPng(path.join(dist, 'icons', `icon${sz}.png`), sz);
 }
 
-// Copy static HTML/CSS + manifest
-fs.copyFileSync(path.join(root, 'manifest.json'), path.join(dist, 'manifest.json'));
+// Emit flat-path manifest inside dist/ while keeping root manifest.json pointing to dist/
+// so loading EITHER the repo root OR dist/ unpacked in Chrome works cleanly.
+const rootManifestText = fs.readFileSync(path.join(root, 'manifest.json'), 'utf8');
+const distManifestText = rootManifestText.replaceAll('"dist/', '"');
+fs.writeFileSync(path.join(dist, 'manifest.json'), distManifestText, 'utf8');
 for (const [srcRel, dstRel] of [
   ['src/popup/popup.html', 'popup.html'],
   ['src/popup/popup.css', 'popup.css'],

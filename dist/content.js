@@ -2163,7 +2163,10 @@ void main() {
     }
     async ensureWorkerCode() {
       try {
-        const url = chrome.runtime.getURL("fx-worker.js");
+        const bg = chrome.runtime.getManifest?.().background;
+        const sw = bg && "service_worker" in bg ? bg.service_worker : "";
+        const prefix = sw.startsWith("dist/") ? "dist/" : "";
+        const url = chrome.runtime.getURL(`${prefix}fx-worker.js`);
         const res = await fetch(url);
         if (!res.ok) return null;
         return await res.text();

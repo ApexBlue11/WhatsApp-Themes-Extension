@@ -10,7 +10,7 @@ Next-generation **greenfield Chrome MV3 rewrite** of *WhatsApp Themes Extension*
 
 1. Clone or download this repository.
 2. Open `chrome://extensions` and enable **Developer mode**.
-3. Click **Load unpacked** and select the **`dist/`** folder.
+3. Click **Load unpacked** and select either the **repository root** folder or **`dist/`** (both manifests work).
 4. Open [web.whatsapp.com](https://web.whatsapp.com).
 
 ## Rebuild From Source

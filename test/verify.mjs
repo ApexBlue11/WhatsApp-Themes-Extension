@@ -5,7 +5,9 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const DIST = path.join(ROOT, 'dist');
+const DIST = process.env.LOAD_DIR ? path.resolve(process.env.LOAD_DIR) : path.join(ROOT, 'dist');
+const IS_ROOT_LOAD = fs.existsSync(path.join(DIST, 'dist', 'manifest.json'));
+const EXT_PREFIX = IS_ROOT_LOAD ? 'dist/' : '';
 const CHROME = 'C:\\Users\\Surya\\.cache\\puppeteer\\chrome\\win64-149.0.7827.22\\chrome-win64\\chrome.exe';
 const SHOT_DIR = 'C:\\Users\\Surya\\.gemini\\antigravity\\brain\\c9987b72-eac6-4ba7-8bdd-2cab218905d1\\scratch';
 fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -233,9 +235,10 @@ let cdp;
 
 try {
   // #2 Build artifact verification first
+  const checkDir = IS_ROOT_LOAD ? path.join(DIST, 'dist') : DIST;
   const required = ['manifest.json', 'startup.js', 'content.js', 'background.js', 'fx-worker.js', 'popup.html', 'popup.css', 'popup.js', 'sidepanel.html', 'sidepanel.css', 'sidepanel.js', 'icons/icon16.png', 'icons/icon48.png', 'icons/icon128.png'];
-  const missing = required.filter((f) => !fs.existsSync(path.join(DIST, f)));
-  record(2, 'Modular TS + esbuild build artifacts', missing.length === 0, missing.length ? `missing: ${missing.join(',')}` : `${required.length} files in dist/`);
+  const missing = required.filter((f) => !fs.existsSync(path.join(checkDir, f)));
+  record(2, 'Modular TS + esbuild build artifacts', missing.length === 0, missing.length ? `missing: ${missing.join(',')}` : `${required.length} files in ${checkDir}`);
 
   const launched = await launchChrome(userDataDir);
   proc = launched.proc;
@@ -319,9 +322,13 @@ try {
   }
   assert.ok(ready, 'Content script failed to respond to PING');
 
-  // Wait for splash auto-dismiss
-  await wait(1000);
-  const splashDismissed = await evalIn(cdp, waSid, `!document.getElementById('wa-studio-splash')`);
+  // Wait for splash auto-dismiss (handles 280ms delay + 460ms fade + async storage read under load)
+  let splashDismissed = false;
+  for (let i = 0; i < 20; i++) {
+    splashDismissed = await evalIn(cdp, waSid, `!document.getElementById('wa-studio-splash')`);
+    if (splashDismissed) break;
+    await wait(150);
+  }
 
   // Helper to synthesize PNG images as base64 in the WA page context
   const makeSyntheticPngBytes = async (kind) => {
@@ -1201,7 +1208,7 @@ try {
   );
 
   // #21 Micro Quick-Popup UI (popup.html) + screenshot #5
-  const { targetId: popTargetId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/popup.html` });
+  const { targetId: popTargetId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/${EXT_PREFIX}popup.html` });
   const { sessionId: popSid } = await cdp.send('Target.attachToTarget', { targetId: popTargetId, flatten: true });
   await cdp.send('Runtime.enable', {}, popSid);
   await cdp.send('Page.enable', {}, popSid);
@@ -1225,7 +1232,7 @@ try {
   );
 
   // #22 Persistent Side Panel Studio UI (sidepanel.html) + 0 overflow across ALL 6 tabs + screenshot #6
-  const { targetId: spTargetId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/sidepanel.html` });
+  const { targetId: spTargetId } = await cdp.send('Target.createTarget', { url: `chrome-extension://${extId}/${EXT_PREFIX}sidepanel.html` });
   const { sessionId: spSid } = await cdp.send('Target.attachToTarget', { targetId: spTargetId, flatten: true });
   await cdp.send('Runtime.enable', {}, spSid);
   await cdp.send('Page.enable', {}, spSid);
