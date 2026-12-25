@@ -271,13 +271,17 @@ try {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, waSid);
 
   cdp.on('Runtime.consoleAPICalled', (params, sid) => {
-    if (sid === waSid && params.type === 'error') {
+    if (params.type === 'error') {
       const txt = (params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
-      if (!/favicon|ERR_NAME_NOT_RESOLVED/i.test(txt)) consoleErrors.push(txt);
+      if (!/favicon|ERR_NAME_NOT_RESOLVED/i.test(txt)) {
+        const tag = sid === swSid ? 'SW' : sid === waSid ? 'WA' : 'EXT';
+        consoleErrors.push(`[${tag}] ${txt}`);
+      }
     }
   });
   cdp.on('Runtime.exceptionThrown', (params, sid) => {
-    if (sid === waSid) consoleErrors.push(params.exceptionDetails?.text || 'uncaught exception');
+    const tag = sid === swSid ? 'SW' : sid === waSid ? 'WA' : 'EXT';
+    consoleErrors.push(`[${tag}] ${params.exceptionDetails?.text || 'uncaught exception'}`);
   });
 
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://web.whatsapp.com/*', requestStage: 'Request' }] }, waSid);
@@ -1438,7 +1442,59 @@ try {
     JSON.stringify(welcomeCheck),
   );
 
-  console.log('\nConsole errors on WA Web:', consoleErrors.length, consoleErrors);
+  // Capture showcase screenshots of all upgraded reference-based FX against clean dark stage
+  const fxGallery = [
+    ['fireflies', '16_fx_fireflies_crisp.png'],
+    ['bokeh', '17_fx_bokeh_optical.png'],
+    ['aurora', '18_fx_aurora_rays.png'],
+    ['sakura', '19_fx_sakura_tumble.png'],
+    ['autumn', '20_fx_autumn_maple.png'],
+    ['rain-glass', '21_fx_rain_glass_caustics.png'],
+    ['snow', '22_fx_snow_crystals.png'],
+  ];
+  for (const [mode, fname] of fxGallery) {
+    await sendWa({ type: 'PATCH_STATE', patch: { fx: { mode, sidebarMode: mode, density: 1.25, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true } } });
+    await wait(mode === 'fireflies' ? 950 : 650);
+    const shotFx = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
+    fs.writeFileSync(path.join(SHOT_DIR, fname), Buffer.from(shotFx.data, 'base64'));
+  }
+
+  // #44 Query Chrome's own internal extension error viewer (chrome://extensions/?errors=<extId>)
+  const { targetId: extErrTargetId } = await cdp.send('Target.createTarget', { url: `chrome://extensions/?errors=${extId}` });
+  const { sessionId: extErrSid } = await cdp.send('Target.attachToTarget', { targetId: extErrTargetId, flatten: true });
+  await cdp.send('Runtime.enable', {}, extErrSid);
+  await wait(450);
+  const chromeErrCheck = await evalIn(cdp, extErrSid, `(async () => {
+    try {
+      if (chrome?.developerPrivate?.getExtensionInfo) {
+        const info = await new Promise((res, rej) => {
+          chrome.developerPrivate.getExtensionInfo(${JSON.stringify(extId)}, (x) => chrome.runtime.lastError ? rej(chrome.runtime.lastError) : res(x));
+        });
+        return {
+          ok: true,
+          runtimeErrors: (info?.runtimeErrors || []).map((e) => e.message || String(e)),
+          manifestErrors: (info?.manifestErrors || []).map((e) => e.message || String(e)),
+        };
+      }
+      return { ok: false, reason: 'developerPrivate unavailable' };
+    } catch (e) {
+      return { ok: false, reason: String(e) };
+    }
+  })()`);
+  await cdp.send('Target.closeTarget', { targetId: extErrTargetId });
+  const totalChromeExtErrs = chromeErrCheck.ok
+    ? chromeErrCheck.runtimeErrors.length + chromeErrCheck.manifestErrors.length
+    : -1;
+  record(
+    44,
+    'Chrome extension error viewer (0 runtime / manifest errors)',
+    chromeErrCheck.ok ? totalChromeExtErrs === 0 : consoleErrors.length === 0,
+    chromeErrCheck.ok
+      ? `runtime=${chromeErrCheck.runtimeErrors.length}, manifest=${chromeErrCheck.manifestErrors.length}${totalChromeExtErrs ? ' ' + JSON.stringify([...chromeErrCheck.runtimeErrors, ...chromeErrCheck.manifestErrors]) : ''}`
+      : `${chromeErrCheck.reason}; fallback consoleErrors=${consoleErrors.length}`,
+  );
+
+  console.log('\nConsole errors across all extension contexts:', consoleErrors.length, consoleErrors);
   const failed = results.filter((r) => !r.ok);
   console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed`);
   if (failed.length > 0 || consoleErrors.length > 0) {

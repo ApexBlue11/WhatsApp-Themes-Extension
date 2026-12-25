@@ -1231,39 +1231,52 @@ void main() {
   float aspect = uRes.x / max(1.0, uRes.y);
   vec2 p = vec2(uv.x * aspect, uv.y);
 
-  // Flowing multi-filament silk boreal curtains (bottom edge sharp, rising upward softly)
-  float f1 = fbm(vec2(p.x * 1.15 - uTime * 0.08, uTime * 0.04));
-  float base1 = 0.42 + sin(p.x * 1.8 + uTime * 0.25) * 0.10 + (f1 - 0.5) * 0.24;
-  float above1 = uv.y - base1;
-  float curtain1 = smoothstep(-0.04, 0.05, above1) * exp(-max(0.0, above1) * 3.1);
-  float filaments1 = 0.45 + 0.55 * pow(noise(vec2(p.x * 16.0 + uTime * 0.18, f1 * 2.5 - uTime * 0.06)), 1.6);
+  // Domain-warped magnetic curtains with crisp bright 557nm lower hem + distinct vertical ray striations
+  float warp1 = fbm(vec2(p.x * 0.9 - uTime * 0.06, uTime * 0.03));
+  float base1 = 0.38 + sin(p.x * 1.9 + uTime * 0.22 + warp1 * 1.6) * 0.09 + cos(p.x * 1.1 - uTime * 0.14) * 0.06;
+  float d1 = uv.y - base1;
+  float hem1 = smoothstep(-0.018, 0.024, d1);
+  float rim1 = exp(-max(0.0, d1) * 20.0) * hem1;
+  float curtain1 = hem1 * exp(-max(0.0, d1) * 2.55);
+  float rayCoord1 = p.x * 20.0 + warp1 * 3.8 + uTime * 0.14;
+  float rays1 = 0.28 + 0.72 * pow(noise(vec2(rayCoord1, d1 * 1.2 - uTime * 0.05)), 2.1);
 
-  float f2 = fbm(vec2(p.x * 1.4 + uTime * 0.06 + 5.2, uTime * 0.03));
-  float base2 = 0.56 + cos(p.x * 1.45 - uTime * 0.20) * 0.09 + (f2 - 0.5) * 0.20;
-  float above2 = uv.y - base2;
-  float curtain2 = smoothstep(-0.04, 0.06, above2) * exp(-max(0.0, above2) * 3.5);
-  float filaments2 = 0.45 + 0.55 * pow(noise(vec2(p.x * 14.0 - uTime * 0.15, f2 * 3.0)), 1.5);
+  float warp2 = fbm(vec2(p.x * 1.2 + uTime * 0.05 + 6.4, uTime * 0.025));
+  float base2 = 0.50 + cos(p.x * 1.55 - uTime * 0.18 + warp2 * 1.4) * 0.08 + (warp2 - 0.5) * 0.14;
+  float d2 = uv.y - base2;
+  float hem2 = smoothstep(-0.018, 0.028, d2);
+  float rim2 = exp(-max(0.0, d2) * 18.0) * hem2;
+  float curtain2 = hem2 * exp(-max(0.0, d2) * 2.9);
+  float rays2 = 0.25 + 0.75 * pow(noise(vec2(p.x * 17.0 + warp2 * 3.2 - uTime * 0.12, d2 * 1.5)), 2.0);
 
-  // Harmonized Chameleon + Nordic emerald/indigo/rose aurora palette
-  vec3 c1 = mix(vec3(0.09, 0.92, 0.68), uAccent, 0.65);
-  vec3 c2 = mix(vec3(0.46, 0.36, 0.98), uSecondary, 0.55);
-  vec3 c3 = mix(vec3(0.95, 0.38, 0.72), uAccent, 0.30);
+  // Physical emission spectra: 557nm emerald oxygen lower edge -> Chameleon accent -> violet/magenta upper fringe
+  vec3 cEdge = mix(vec3(0.08, 0.96, 0.52), uAccent, 0.52);
+  vec3 cMid = mix(vec3(0.14, 0.80, 0.72), uAccent, 0.62);
+  vec3 cViolet = mix(vec3(0.52, 0.24, 0.94), uSecondary, 0.55);
+  vec3 cPink = vec3(0.88, 0.30, 0.68);
 
-  vec3 col = c1 * curtain1 * filaments1 * 0.92
-           + c2 * curtain2 * filaments2 * 0.74
-           + c3 * curtain1 * smoothstep(0.10, 0.34, above1) * 0.36;
+  vec3 spec1 = mix(cEdge, cMid, smoothstep(0.0, 0.12, d1));
+  spec1 = mix(spec1, cViolet, smoothstep(0.12, 0.42, d1));
+  spec1 = mix(spec1, cPink, smoothstep(0.36, 0.72, d1));
 
-  // Delicate upper-sky twinkling starlight
-  vec2 starGrid = vec2(84.0, 48.0);
+  vec3 spec2 = mix(cMid, cViolet, smoothstep(0.0, 0.28, d2));
+  spec2 = mix(spec2, cPink, smoothstep(0.24, 0.62, d2));
+
+  float i1 = (curtain1 * 0.85 + rim1 * 0.75) * rays1;
+  float i2 = (curtain2 * 0.68 + rim2 * 0.55) * rays2;
+  vec3 col = spec1 * i1 * 1.15 + spec2 * i2 * 0.85;
+
+  // Delicate crisp upper-sky stars (zero square grid artifacts)
+  vec2 starGrid = vec2(96.0, 56.0);
   vec2 sg = floor(uv * starGrid);
   vec2 sf = fract(uv * starGrid) - 0.5;
   float seed = hash(sg);
-  float starMask = step(0.986, seed) * smoothstep(0.25, 0.78, uv.y);
-  vec2 jitter = (vec2(hash(sg + 1.7), hash(sg + 4.3)) - 0.5) * 0.55;
-  float dotStar = smoothstep(0.16, 0.0, length(sf - jitter)) * starMask * (0.45 + 0.55 * sin(uTime * 2.1 + seed * 12.56));
-  col += vec3(0.92, 0.97, 1.0) * dotStar * 0.80;
+  float starMask = step(0.985, seed) * smoothstep(0.20, 0.72, uv.y);
+  vec2 jitter = (vec2(hash(sg + 1.7), hash(sg + 4.3)) - 0.5) * 0.58;
+  float dotStar = (1.0 - smoothstep(0.0, 0.11, length(sf - jitter))) * starMask * (0.4 + 0.6 * sin(uTime * 2.2 + seed * 18.8));
+  col += vec3(0.94, 0.98, 1.0) * dotStar * 0.95;
 
-  float alpha = clamp((curtain1 * filaments1 * 0.58 + curtain2 * filaments2 * 0.44 + dotStar * 0.55) * min(1.3, 0.72 + uDensity * 0.32), 0.0, 0.78);
+  float alpha = clamp((i1 * 0.58 + i2 * 0.42 + dotStar * 0.65) * min(1.3, 0.76 + uDensity * 0.30), 0.0, 0.82);
   outColor = vec4(col * alpha, alpha);
 }
 `;
@@ -1282,55 +1295,77 @@ float h11(float n) { return fract(sin(n) * 43758.5453123); }
 float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
 
 vec3 dropLayer(vec2 uv, float t, float cols, float speed) {
-  vec2 st = uv * vec2(cols, cols * (uRes.y / max(1.0, uRes.x)) * 0.32);
+  float aspect = uRes.y / max(1.0, uRes.x);
+  // Keep physical droplet proportions consistent across wide #main and narrow #side
+  float effCols = max(3.5, cols * (uRes.x / 900.0));
+  vec2 st = uv * vec2(effCols, effCols * aspect * 0.42);
   vec2 id = floor(st);
   vec2 gv = fract(st) - 0.5;
   float seed = h21(id);
-  float ySpeed = speed * (0.7 + seed * 0.75);
-  float dropY = fract(-t * ySpeed + seed * 6.283) - 0.5;
-  // Subtle lateral wobble
-  float wobble = sin(gv.y * 12.0 + seed * 20.0 + t * 2.0) * 0.06;
-  float x = wobble + (h11(seed * 91.7) - 0.5) * 0.46;
+  float isActive = step(0.32, seed);
+  float ySpeed = speed * (0.6 + seed * 0.75);
+  float dropY = fract(-t * ySpeed + seed * 6.283) * 0.62 - 0.31;
+  // Clamp lateral wobble inside cell margins so drops NEVER clip flat on cell borders
+  float x = (h11(seed * 91.7) - 0.5) * 0.34 + sin(gv.y * 10.0 + seed * 20.0 + t * 1.4) * 0.035;
   vec2 d = gv - vec2(x, dropY);
-  d.y *= 1.35;
-  float dist = length(d);
-  float edgeFade = smoothstep(0.5, 0.34, abs(gv.y)) * smoothstep(0.5, 0.38, abs(gv.x));
-  float mainDrop = smoothstep(0.24, 0.06, dist) * edgeFade;
-  // Vertical wiped condensation trail behind drop
-  float trailMask = smoothstep(0.08, 0.01, abs(gv.x - x)) * smoothstep(dropY, dropY + 0.38, gv.y) * smoothstep(0.5, dropY + 0.32, gv.y) * edgeFade;
-  vec2 normal = mainDrop * (d / max(0.001, dist)) * 0.42;
-  return vec3(normal, max(mainDrop, trailMask * 0.34));
+  // Gentle aspect correction so drops look round-teardrop, never stretched slabs
+  vec2 ds = vec2(d.x, d.y * (d.y > 0.0 ? 0.85 : 1.12));
+  float dist = length(ds);
+  float rad = 0.085 + h11(seed * 17.3) * 0.045;
+  float mainDrop = (1.0 - smoothstep(rad * 0.25, rad, dist)) * isActive;
+
+  // True circular micro-beads left behind in wiped wake (zero square artifacts, strictly ascending smoothstep!)
+  float wakeRange = smoothstep(dropY, dropY + 0.04, gv.y) * (1.0 - smoothstep(dropY + 0.08, dropY + 0.32, gv.y));
+  float beadY = fract((gv.y + 0.5) * 7.5) - 0.5;
+  float beadX = (gv.x - x) * 7.5;
+  float beadDist = length(vec2(beadX, beadY));
+  float beadCell = h21(id + vec2(floor((gv.y + 0.5) * 7.5) * 1.37, 2.13));
+  float bead = (1.0 - smoothstep(0.06, 0.28, beadDist)) * step(0.45, beadCell) * wakeRange * isActive * (1.0 - mainDrop);
+
+  vec2 mainNorm = mainDrop * (ds / max(0.001, dist)) * 0.52;
+  vec2 beadNorm = bead * (vec2(beadX, beadY) / max(0.001, beadDist)) * 0.22;
+  return vec3(mainNorm + beadNorm, max(mainDrop, bead * 0.58));
 }
 
 void main() {
   vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
   float t = uTime;
-  vec3 l1 = dropLayer(uv, t, 8.0 + uDensity * 3.0, 0.14);
-  vec3 l2 = dropLayer(uv + vec2(0.37, 0.19), t * 0.82, 13.0 + uDensity * 4.0, 0.09);
+  vec3 l1 = dropLayer(uv, t, 7.5 + uDensity * 2.5, 0.12);
+  vec3 l2 = dropLayer(uv + vec2(0.41, 0.23), t * 0.78, 12.0 + uDensity * 3.0, 0.08);
 
-  // Jittered static mist beads (organic non-grid distribution)
-  vec2 mistGrid = uv * vec2(34.0, 22.0);
+  // Subtle jittered round static mist beads
+  vec2 mistScale = vec2(max(12.0, uRes.x / 36.0), max(12.0, uRes.y / 36.0));
+  vec2 mistGrid = uv * mistScale;
   vec2 mid = floor(mistGrid);
   vec2 mgv = fract(mistGrid) - 0.5;
   float ms = h21(mid);
-  vec2 mOff = (vec2(h21(mid + 3.1), h21(mid + 7.7)) - 0.5) * 0.48;
-  float mRad = 0.09 + h11(ms * 37.2) * 0.10;
-  float mDrop = smoothstep(mRad, mRad * 0.25, length(mgv - mOff)) * step(0.55, ms) * (1.0 - clamp(l1.z + l2.z, 0.0, 1.0));
-  vec2 offset = (l1.xy + l2.xy * 0.7) * 0.065 + ((mgv - mOff) * mDrop * 0.02);
-  float dropAlpha = clamp(max(max(l1.z, l2.z * 0.85), mDrop * 0.46), 0.0, 1.0);
+  vec2 mOff = (vec2(h21(mid + 3.1), h21(mid + 7.7)) - 0.5) * 0.55;
+  float mRad = 0.08 + h11(ms * 37.2) * 0.07;
+  vec2 md = mgv - mOff;
+  float mDrop = (1.0 - smoothstep(mRad * 0.2, mRad, length(md))) * step(0.68, ms) * (1.0 - clamp(l1.z + l2.z, 0.0, 1.0));
+
+  vec2 rawNormal = l1.xy + l2.xy * 0.68 + (md / max(0.001, mRad)) * mDrop * 0.25;
+  vec2 offset = rawNormal * 0.045;
+  float dropAlpha = clamp(max(max(l1.z, l2.z * 0.82), mDrop * 0.42), 0.0, 1.0);
+  float normMag = length(rawNormal);
+
+  // Delicate optical caustic rim + tight upper-left specular glint
+  float caustic = smoothstep(0.18, 0.48, normMag) * dropAlpha * 0.55;
+  vec2 nDir = rawNormal / max(0.001, normMag);
+  float spec = pow(max(0.0, dot(nDir, normalize(vec2(-0.55, -0.82)))), 14.0) * dropAlpha;
+  float innerShade = smoothstep(0.0, 0.25, dropAlpha) * (1.0 - smoothstep(0.24, 0.50, normMag)) * 0.16;
 
   if (uHasBackdrop > 0.5) {
     vec2 refrUv = clamp(uv + offset, vec2(0.002), vec2(0.998));
     vec3 refrCol = texture(uBackdrop, refrUv).rgb;
-    // Subtle specular highlight rim on each lens drop
-    float rim = smoothstep(0.18, 0.52, length(offset * 18.0)) * 0.35;
-    vec3 col = refrCol * (0.94 + rim * 0.25) + mix(vec3(0.85, 0.94, 1.0), uAccent, 0.25) * rim * 0.45;
-    float a = dropAlpha * 0.82;
+    vec3 tint = mix(vec3(0.90, 0.96, 1.0), uAccent, 0.18);
+    vec3 col = refrCol * (0.95 - innerShade) + tint * (caustic * 0.42 + spec * 0.92);
+    float a = dropAlpha * 0.78;
     outColor = vec4(col * a, a);
   } else {
-    float rim = smoothstep(0.05, 0.38, length(offset * 16.0));
-    vec3 col = mix(vec3(0.75, 0.88, 1.0), uAccent, 0.18) * (0.55 + rim * 0.45);
-    float a = dropAlpha * 0.48;
+    vec3 tint = mix(vec3(0.78, 0.90, 1.0), uAccent, 0.16);
+    vec3 col = tint * (0.24 + caustic * 0.72) + vec3(0.96, 0.99, 1.0) * spec * 1.15;
+    float a = clamp(dropAlpha * 0.34 + spec * 0.42, 0.0, 0.68);
     outColor = vec4(col * a, a);
   }
 }
@@ -1470,6 +1505,7 @@ void main() {
           gl.shaderSource(s, src);
           gl.compileShader(s);
           if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+            console.warn("[WA Studio GL] shader compile failed:", gl.getShaderInfoLog(s));
             gl.deleteShader(s);
             return null;
           }
@@ -1559,25 +1595,27 @@ void main() {
       else if (mode === "aurora") count = 3;
       count = Math.max(mode === "aurora" ? 3 : 8, Math.min(180, count));
       const secHex = this.config.secondaryHex || "#6366f1";
-      const sakuraColors = ["#fff2f7", "#ffd6e7", "#ffb3d1", "#ff8cb8", this.config.accentHex];
-      const autumnColors = ["#fb923c", "#dc2626", "#eab308", "#c2410c", this.config.accentHex];
-      const bokehColors = [this.config.accentHex, secHex, "#f472b6", "#fbbf24"];
+      const sakuraColors = ["#fff2f7", "#ffd6e7", "#ffb3d1", "#ff94c2", "#f7b2cc"];
+      const autumnColors = ["#c84b31", "#a22a12", "#d47a22", "#b3541e", "#e09f3e"];
+      const bokehColors = [this.config.accentHex, secHex, "#f472b6", "#fbbf24", "#93c5fd"];
       for (let i = 0; i < count; i++) {
         if (mode === "snow") {
           const depth = Math.random();
-          const size = depth < 0.55 ? 1.1 + Math.random() * 1.4 : depth < 0.9 ? 2.4 + Math.random() * 2.1 : 5.2 + Math.random() * 3.8;
+          const variant = depth < 0.52 ? 0 : depth < 0.84 ? 1 : 2;
+          const size = variant === 0 ? 1 + Math.random() * 1.1 : variant === 1 ? 3.2 + Math.random() * 2.4 : 6 + Math.random() * 4.5;
           this.particles.push({
             x: Math.random() * this.width,
             y: Math.random() * this.height,
             vx: (Math.random() - 0.5) * (10 + depth * 22),
             vy: 18 + depth * 56,
             size,
-            rot: 0,
-            vrot: 0,
+            rot: Math.random() * Math.PI * 2,
+            vrot: (Math.random() - 0.5) * 1.4,
             phase: Math.random() * Math.PI * 2,
-            alpha: depth < 0.55 ? 0.25 + Math.random() * 0.28 : depth < 0.9 ? 0.52 + Math.random() * 0.36 : 0.24 + Math.random() * 0.18,
-            color: i % 5 === 0 ? this.config.accentHex : "#f4f9ff",
-            trail: depth
+            alpha: variant === 0 ? 0.32 + Math.random() * 0.28 : variant === 1 ? 0.68 + Math.random() * 0.28 : 0.26 + Math.random() * 0.18,
+            color: variant === 2 ? "#e8f4ff" : i % 6 === 0 ? "#dbeafe" : "#f5faff",
+            trail: depth,
+            variant
           });
         } else if (mode === "rain") {
           const depth = Math.random();
@@ -1590,60 +1628,72 @@ void main() {
             rot: 0,
             vrot: 0,
             phase: Math.random() * 6,
-            alpha: 0.12 + depth * 0.34,
-            color: i % 4 === 0 ? this.config.accentHex : "#bae6fd",
-            trail: 0.65 + depth * 1.1
+            alpha: 0.14 + depth * 0.38,
+            color: i % 4 === 0 ? this.config.accentHex : "#cdeeff",
+            trail: 0.6 + depth * 1
           });
         } else if (mode === "sakura") {
           this.particles.push({
             x: Math.random() * this.width,
             y: Math.random() * this.height,
-            vx: 14 + Math.random() * 26,
-            vy: 24 + Math.random() * 32,
-            size: 5.5 + Math.random() * 7,
+            vx: 14 + Math.random() * 24,
+            vy: 22 + Math.random() * 30,
+            size: 5.5 + Math.random() * 6.8,
             rot: Math.random() * Math.PI * 2,
-            vrot: (Math.random() - 0.5) * 2.1,
+            vrot: (Math.random() - 0.5) * 2.2,
             phase: Math.random() * Math.PI * 2,
-            alpha: 0.65 + Math.random() * 0.3,
-            color: sakuraColors[i % (i % 6 === 0 ? 5 : 4)]
+            alpha: 0.7 + Math.random() * 0.26,
+            color: sakuraColors[i % (i % 6 === 0 ? 5 : 4)],
+            variant: i % 3
           });
         } else if (mode === "autumn") {
           this.particles.push({
             x: Math.random() * this.width,
             y: Math.random() * this.height,
-            vx: 14 + Math.random() * 26,
-            vy: 30 + Math.random() * 40,
-            size: 7 + Math.random() * 6,
+            vx: 12 + Math.random() * 24,
+            vy: 28 + Math.random() * 36,
+            size: 7.5 + Math.random() * 7.5,
             rot: Math.random() * Math.PI * 2,
-            vrot: (Math.random() - 0.5) * 2.8,
+            vrot: (Math.random() - 0.5) * 2.6,
             phase: Math.random() * Math.PI * 2,
-            alpha: 0.72 + Math.random() * 0.26,
+            alpha: 0.8 + Math.random() * 0.2,
             color: autumnColors[i % autumnColors.length]
           });
         } else if (mode === "fireflies") {
+          const sx = Math.random() * this.width;
+          const sy = Math.random() * this.height;
+          const hist = [];
+          for (let k = 0; k < 10; k++) hist.push({ x: sx, y: sy });
           this.particles.push({
-            x: Math.random() * this.width,
-            y: Math.random() * this.height,
-            vx: (Math.random() - 0.5) * 24,
-            vy: (Math.random() - 0.5) * 20,
-            size: 2.2 + Math.random() * 2.6,
+            x: sx,
+            y: sy,
+            vx: 0,
+            vy: 0,
+            size: 1.5 + Math.random() * 1.4,
             rot: 0,
             vrot: 0,
             phase: Math.random() * Math.PI * 2,
-            alpha: 0.35 + Math.random() * 0.6,
-            color: i % 3 === 0 ? this.config.accentHex : "#fde68a"
+            alpha: 0.72 + Math.random() * 0.28,
+            color: i % 4 === 0 ? this.config.accentHex : i % 3 === 0 ? "#d8ff5e" : "#f6d85a",
+            angle: Math.random() * Math.PI * 2,
+            turnSpeed: (Math.random() - 0.5) * 1.5,
+            flashPhase: Math.random() * Math.PI * 2,
+            flashRate: 0.85 + Math.random() * 1.35,
+            history: hist,
+            trail: 18 + Math.random() * 26
+            // cruise speed px/s
           });
         } else if (mode === "bokeh") {
           this.particles.push({
             x: Math.random() * this.width,
             y: Math.random() * this.height,
-            vx: (Math.random() - 0.5) * 10,
-            vy: -4 - Math.random() * 8,
-            size: 46 + Math.random() * 78,
+            vx: (Math.random() - 0.5) * 9,
+            vy: -4 - Math.random() * 9,
+            size: 26 + Math.random() * 58,
             rot: 0,
             vrot: 0,
             phase: Math.random() * Math.PI * 2,
-            alpha: 0.08 + Math.random() * 0.12,
+            alpha: 0.14 + Math.random() * 0.22,
             color: bokehColors[i % bokehColors.length]
           });
         } else if (mode === "rain-glass") {
@@ -1741,25 +1791,60 @@ void main() {
         }
       } else if (mode === "snow") {
         for (const p of this.particles) {
-          p.x += (p.vx + Math.sin(this.time * 0.95 + p.phase) * (10 + (p.trail || 0) * 16)) * dt;
+          p.x += (p.vx + Math.sin(this.time * 0.95 + p.phase) * (10 + (p.trail || 0) * 18)) * dt;
           p.y += p.vy * dt;
+          p.rot += p.vrot * dt;
           if (p.y > this.height + 16) {
             p.y = -12;
             p.x = Math.random() * this.width;
           }
           if (p.x > this.width + 16) p.x = -12;
           if (p.x < -16) p.x = this.width + 12;
-          const r = p.size * 2.1;
-          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-          g.addColorStop(0, "#ffffff");
-          g.addColorStop(0.38, p.color);
-          g.addColorStop(1, "rgba(255,255,255,0)");
           ctx.save();
           ctx.globalAlpha = p.alpha;
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-          ctx.fill();
+          if (p.variant === 0) {
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (p.variant === 1) {
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = 0.85;
+            ctx.lineCap = "round";
+            const s = p.size;
+            for (let k = 0; k < 3; k++) {
+              const a = k * Math.PI / 3;
+              const cx = Math.cos(a) * s;
+              const cy = Math.sin(a) * s;
+              ctx.beginPath();
+              ctx.moveTo(-cx, -cy);
+              ctx.lineTo(cx, cy);
+              const bx = Math.cos(a + 0.65) * s * 0.34;
+              const by = Math.sin(a + 0.65) * s * 0.34;
+              ctx.moveTo(cx * 0.62, cy * 0.62);
+              ctx.lineTo(cx * 0.62 + bx, cy * 0.62 + by);
+              ctx.moveTo(-cx * 0.62, -cy * 0.62);
+              ctx.lineTo(-cx * 0.62 - bx, -cy * 0.62 - by);
+              ctx.stroke();
+            }
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(0, 0, 0.9, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const r = p.size * 1.4;
+            const g = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, r);
+            g.addColorStop(0, "rgba(255,255,255,0.22)");
+            g.addColorStop(0.76, "rgba(240,249,255,0.34)");
+            g.addColorStop(0.92, "rgba(255,255,255,0.62)");
+            g.addColorStop(1, "rgba(255,255,255,0)");
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.restore();
         }
       } else if (mode === "rain") {
@@ -1775,27 +1860,37 @@ void main() {
           const tx = p.x + p.vx * 0.055;
           const ty = p.y + p.size;
           const grad = ctx.createLinearGradient(p.x, p.y, tx, ty);
-          grad.addColorStop(0, "rgba(186,230,253,0)");
-          grad.addColorStop(1, p.color);
+          grad.addColorStop(0, "rgba(205,238,255,0)");
+          grad.addColorStop(0.82, p.color);
+          grad.addColorStop(1, "#f0f9ff");
           ctx.strokeStyle = grad;
-          ctx.lineWidth = p.trail || 1.1;
+          ctx.lineWidth = p.trail || 1;
           ctx.globalAlpha = p.alpha;
           ctx.beginPath();
           ctx.moveTo(p.x, p.y);
           ctx.lineTo(tx, ty);
           ctx.stroke();
+          ctx.fillStyle = "#f8fdff";
+          ctx.globalAlpha = p.alpha * 0.9;
+          ctx.beginPath();
+          ctx.arc(tx, ty, (p.trail || 1) * 0.58, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.restore();
       } else if (mode === "sakura") {
         for (const p of this.particles) {
-          p.x += (p.vx + Math.sin(this.time * 1.3 + p.phase) * 28) * dt;
-          p.y += p.vy * dt;
+          const tumble = this.time * 1.9 + p.phase;
+          const slip = Math.sin(tumble) * 34;
+          p.x += (p.vx + slip) * dt;
+          p.y += p.vy * (0.72 + 0.28 * Math.abs(Math.cos(tumble))) * dt;
           p.rot += p.vrot * dt;
           if (p.y > this.height + 18 || p.x > this.width + 24) {
             p.y = -16;
             p.x = Math.random() * this.width * 0.95 - 24;
           }
-          const tilt = 0.38 + 0.62 * Math.abs(Math.cos(this.time * 1.9 + p.phase));
+          const flip = Math.cos(tumble);
+          const isBack = flip < 0;
+          const tilt = Math.max(0.14, Math.abs(flip));
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
@@ -1803,9 +1898,14 @@ void main() {
           ctx.globalAlpha = p.alpha;
           const s = p.size;
           const pg = ctx.createLinearGradient(0, -s, 0, s);
-          pg.addColorStop(0, "#fff5f9");
-          pg.addColorStop(0.55, p.color);
-          pg.addColorStop(1, "#f472b6");
+          if (isBack) {
+            pg.addColorStop(0, "#f8e6ee");
+            pg.addColorStop(1, "#e8a8c2");
+          } else {
+            pg.addColorStop(0, "#fff7fb");
+            pg.addColorStop(0.55, p.color);
+            pg.addColorStop(1, "#eb68a6");
+          }
           ctx.fillStyle = pg;
           ctx.beginPath();
           ctx.moveTo(0, s * 0.95);
@@ -1815,60 +1915,143 @@ void main() {
           ctx.bezierCurveTo(s * 0.98, -s * 0.72, s * 0.95, s * 0.35, 0, s * 0.95);
           ctx.closePath();
           ctx.fill();
+          ctx.strokeStyle = isBack ? "rgba(220,145,175,0.45)" : "rgba(255,255,255,0.48)";
+          ctx.lineWidth = 0.55;
+          ctx.beginPath();
+          ctx.moveTo(0, s * 0.8);
+          ctx.lineTo(0, -s * 0.35);
+          ctx.stroke();
           ctx.restore();
         }
       } else if (mode === "autumn") {
         for (const p of this.particles) {
-          p.x += (p.vx + Math.sin(this.time * 1.2 + p.phase) * 32) * dt;
-          p.y += p.vy * dt;
+          const tumble = this.time * 1.65 + p.phase;
+          const slip = Math.sin(tumble) * 38;
+          p.x += (p.vx + slip) * dt;
+          p.y += p.vy * (0.74 + 0.26 * Math.abs(Math.cos(tumble))) * dt;
           p.rot += p.vrot * dt;
-          if (p.y > this.height + 20 || p.x > this.width + 24) {
-            p.y = -18;
+          if (p.y > this.height + 24 || p.x > this.width + 28) {
+            p.y = -20;
             p.x = Math.random() * this.width;
           }
-          const tilt = 0.5 + 0.5 * Math.abs(Math.sin(this.time * 1.8 + p.phase));
+          const flip = Math.cos(tumble);
+          const isBack = flip < 0;
+          const tilt = Math.max(0.18, Math.abs(flip));
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
           ctx.scale(1, tilt);
-          ctx.globalAlpha = p.alpha;
-          ctx.fillStyle = p.color;
+          ctx.globalAlpha = p.alpha * (isBack ? 0.84 : 1);
           const s = p.size;
+          ctx.fillStyle = p.color;
           ctx.beginPath();
-          ctx.moveTo(0, -s);
-          ctx.lineTo(s * 0.55, -s * 0.35);
-          ctx.lineTo(s * 0.95, -s * 0.1);
-          ctx.lineTo(s * 0.45, s * 0.4);
-          ctx.lineTo(0, s * 0.95);
-          ctx.lineTo(-s * 0.45, s * 0.4);
-          ctx.lineTo(-s * 0.95, -s * 0.1);
-          ctx.lineTo(-s * 0.55, -s * 0.35);
+          ctx.moveTo(0, s * 0.58);
+          ctx.lineTo(-s * 0.35, s * 0.65);
+          ctx.lineTo(-s * 0.22, s * 0.28);
+          ctx.lineTo(-s * 0.96, s * 0.14);
+          ctx.lineTo(-s * 0.68, -s * 0.08);
+          ctx.lineTo(-s * 0.82, -s * 0.38);
+          ctx.lineTo(-s * 0.4, -s * 0.25);
+          ctx.lineTo(-s * 0.3, -s * 0.72);
+          ctx.lineTo(-s * 0.12, -s * 0.52);
+          ctx.lineTo(0, -s * 1.05);
+          ctx.lineTo(s * 0.12, -s * 0.52);
+          ctx.lineTo(s * 0.3, -s * 0.72);
+          ctx.lineTo(s * 0.4, -s * 0.25);
+          ctx.lineTo(s * 0.82, -s * 0.38);
+          ctx.lineTo(s * 0.68, -s * 0.08);
+          ctx.lineTo(s * 0.96, s * 0.14);
+          ctx.lineTo(s * 0.22, s * 0.28);
+          ctx.lineTo(s * 0.35, s * 0.65);
           ctx.closePath();
           ctx.fill();
+          ctx.strokeStyle = isBack ? "rgba(110,44,17,0.65)" : "rgba(245,194,107,0.58)";
+          ctx.lineWidth = Math.max(0.55, s * 0.06);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(0, s * 0.95);
+          ctx.lineTo(0, -s * 0.78);
+          ctx.moveTo(0, s * 0.15);
+          ctx.lineTo(-s * 0.62, -s * 0.24);
+          ctx.moveTo(0, s * 0.15);
+          ctx.lineTo(s * 0.62, -s * 0.24);
+          ctx.moveTo(0, s * 0.28);
+          ctx.lineTo(-s * 0.72, s * 0.1);
+          ctx.moveTo(0, s * 0.28);
+          ctx.lineTo(s * 0.72, s * 0.1);
+          ctx.stroke();
           ctx.restore();
         }
       } else if (mode === "fireflies") {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
         for (const p of this.particles) {
-          p.x += (p.vx + Math.cos(this.time * 0.9 + p.phase) * 14) * dt;
-          p.y += (p.vy + Math.sin(this.time * 1.1 + p.phase) * 12) * dt;
-          if (p.x < 0) p.x = this.width;
-          if (p.x > this.width) p.x = 0;
-          if (p.y < 0) p.y = this.height;
-          if (p.y > this.height) p.y = 0;
-          const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(this.time * 2.4 + p.phase));
-          const r = p.size * 5.2;
-          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-          grad.addColorStop(0, p.color);
-          grad.addColorStop(0.35, "rgba(253, 230, 138, 0.35)");
-          grad.addColorStop(1, "rgba(253, 230, 138, 0)");
-          ctx.save();
-          ctx.globalAlpha = p.alpha * pulse;
+          const ang = (p.angle ?? 0) + (p.turnSpeed ?? 0) * dt + Math.sin(this.time * 0.8 + p.phase) * 0.03;
+          p.angle = ang;
+          const speed = (p.trail ?? 22) * (0.75 + 0.35 * Math.sin(this.time * 1.4 + p.phase));
+          p.x += Math.cos(ang) * speed * dt;
+          p.y += Math.sin(ang) * speed * dt;
+          let wrapped = false;
+          if (p.x < -16) {
+            p.x = this.width + 12;
+            wrapped = true;
+          } else if (p.x > this.width + 16) {
+            p.x = -12;
+            wrapped = true;
+          }
+          if (p.y < -16) {
+            p.y = this.height + 12;
+            wrapped = true;
+          } else if (p.y > this.height + 16) {
+            p.y = -12;
+            wrapped = true;
+          }
+          if (p.history) {
+            if (wrapped) {
+              for (const pt of p.history) {
+                pt.x = p.x;
+                pt.y = p.y;
+              }
+            } else {
+              p.history.pop();
+              p.history.unshift({ x: p.x, y: p.y });
+            }
+          }
+          const fPhase = (p.flashPhase ?? 0) + (p.flashRate ?? 1.1) * dt;
+          p.flashPhase = fPhase;
+          const intensity = Math.max(0.08, Math.pow(Math.max(0, Math.sin(fPhase)), 3.2)) * p.alpha;
+          if (p.history && p.history.length > 2 && intensity > 0.14) {
+            ctx.beginPath();
+            ctx.moveTo(p.history[0].x, p.history[0].y);
+            for (let i = 1; i < p.history.length - 1; i++) {
+              const xc = (p.history[i].x + p.history[i + 1].x) * 0.5;
+              const yc = (p.history[i].y + p.history[i + 1].y) * 0.5;
+              ctx.quadraticCurveTo(p.history[i].x, p.history[i].y, xc, yc);
+            }
+            ctx.strokeStyle = p.color;
+            ctx.globalAlpha = intensity * 0.34;
+            ctx.lineWidth = Math.max(0.6, p.size * 0.55);
+            ctx.lineCap = "round";
+            ctx.stroke();
+          }
+          const bloomR = p.size * (3.8 + intensity * 2.2);
+          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, bloomR);
+          grad.addColorStop(0, "#f4ffcf");
+          grad.addColorStop(0.18, p.color);
+          grad.addColorStop(0.45, "rgba(200, 245, 70, 0.22)");
+          grad.addColorStop(1, "rgba(120, 180, 0, 0)");
+          ctx.globalAlpha = intensity * 0.72;
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, bloomR, 0, Math.PI * 2);
           ctx.fill();
-          ctx.restore();
+          ctx.globalAlpha = Math.min(1, intensity * 1.35 + 0.12);
+          ctx.fillStyle = "#fbffe8";
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(0.95, p.size * 0.62), 0, Math.PI * 2);
+          ctx.fill();
         }
+        ctx.restore();
       } else if (mode === "bokeh") {
         for (const p of this.particles) {
           p.x += (p.vx + Math.sin(this.time * 0.25 + p.phase) * 6) * dt;
@@ -1879,15 +2062,34 @@ void main() {
           }
           if (p.x < -p.size) p.x = this.width + p.size;
           if (p.x > this.width + p.size) p.x = -p.size;
-          const grad = ctx.createRadialGradient(p.x, p.y, p.size * 0.1, p.x, p.y, p.size);
-          grad.addColorStop(0, p.color);
-          grad.addColorStop(0.7, "rgba(255,255,255,0.03)");
-          grad.addColorStop(1, "rgba(0,0,0,0)");
+          const normX = (p.x - this.width * 0.5) / Math.max(1, this.width * 0.5);
+          const catEye = Math.max(0.76, 1 - Math.abs(normX) * 0.16);
+          const pulse = 0.78 + 0.22 * Math.sin(this.time * 0.65 + p.phase);
+          const r = p.size;
           ctx.save();
-          ctx.globalAlpha = p.alpha * (0.75 + 0.25 * Math.sin(this.time * 0.7 + p.phase));
+          ctx.translate(p.x, p.y);
+          ctx.scale(catEye, 1);
+          ctx.globalAlpha = p.alpha * pulse;
+          if (r > 36) {
+            ctx.strokeStyle = "rgba(251, 146, 60, 0.34)";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(1.2, 0, r * 0.96, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = "rgba(96, 165, 250, 0.34)";
+            ctx.beginPath();
+            ctx.arc(-1.2, 0, r * 0.96, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+          grad.addColorStop(0, p.color);
+          grad.addColorStop(0.62, "rgba(255,255,255,0.22)");
+          grad.addColorStop(0.84, p.color);
+          grad.addColorStop(0.94, "rgba(255,255,255,0.68)");
+          grad.addColorStop(1, "rgba(255,255,255,0)");
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
@@ -1902,24 +2104,30 @@ void main() {
             p.x = Math.random() * this.width;
           }
           const trailLen = p.trail || 40;
-          const tg = ctx.createLinearGradient(p.x, p.y - trailLen, p.x, p.y);
-          tg.addColorStop(0, "rgba(219, 234, 254, 0)");
-          tg.addColorStop(1, "rgba(219, 234, 254, 0.20)");
           ctx.save();
-          ctx.strokeStyle = tg;
-          ctx.lineWidth = p.size * 0.75;
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y - trailLen);
-          ctx.lineTo(p.x, p.y);
-          ctx.stroke();
-          const dg = ctx.createRadialGradient(p.x - p.size * 0.28, p.y - p.size * 0.28, 0.4, p.x, p.y, p.size * 1.35);
-          dg.addColorStop(0, "rgba(255,255,255,0.88)");
-          dg.addColorStop(0.5, "rgba(186,230,253,0.42)");
-          dg.addColorStop(1, "rgba(14,26,44,0.38)");
+          for (let d = 1; d <= 5; d++) {
+            const by = p.y - trailLen * d / 5.5;
+            const bx = p.x + Math.sin(d * 1.7 + p.phase) * 1.4;
+            const br = Math.max(0.65, p.size * (0.28 - d * 0.03));
+            ctx.globalAlpha = p.alpha * (0.52 - d * 0.08);
+            ctx.fillStyle = "#e0f2fe";
+            ctx.beginPath();
+            ctx.arc(bx, by, br, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          const dg = ctx.createRadialGradient(p.x - p.size * 0.3, p.y - p.size * 0.35, 0.3, p.x, p.y, p.size * 1.4);
+          dg.addColorStop(0, "rgba(255,255,255,0.92)");
+          dg.addColorStop(0.45, "rgba(186,230,253,0.30)");
+          dg.addColorStop(0.84, "rgba(224,242,254,0.58)");
+          dg.addColorStop(1, "rgba(14,26,44,0.42)");
           ctx.globalAlpha = p.alpha;
           ctx.fillStyle = dg;
           ctx.beginPath();
-          ctx.ellipse(p.x, p.y, p.size, p.size * 1.35, 0, 0, Math.PI * 2);
+          ctx.ellipse(p.x, p.y, p.size, p.size * 1.38, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.95)";
+          ctx.beginPath();
+          ctx.arc(p.x - p.size * 0.32, p.y - p.size * 0.42, Math.max(0.6, p.size * 0.24), 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
