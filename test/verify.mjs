@@ -756,19 +756,29 @@ try {
     `rule="${ruleDiag.matchedRule}", fx=${ruleDiag.chatFx}, scene=${ruleDiag.activeSceneResolved}`,
   );
 
-  // #18 Zen Focus Mode & Privacy Blur
+  // #18 Zen Focus Mode & Privacy Blur (verify grid track collapses AND #main expands with ZERO dead black column!)
   await sendWa({ type: 'PATCH_STATE', patch: { ux: { ...ruleDiag, focusMode: true, privacyBlur: true, splashEnabled: true, splashStyle: 'aurora', showUnreadGlow: true } } });
-  await wait(220);
-  const uxCheck = await evalIn(cdp, waSid, `({
-    sideWidth: Math.round(document.getElementById('side').getBoundingClientRect().width),
-    blurFilter: getComputedStyle(document.querySelector('#main .selectable-text')).filter,
-  })`);
+  await wait(240);
+  const uxCheck = await evalIn(cdp, waSid, `(() => {
+    const nav = document.querySelector('[data-wa-studio-nav="1"]') || document.querySelector('header[data-testid="chatlist-header-rail"]');
+    const navRight = nav ? Math.round(nav.getBoundingClientRect().right) : 0;
+    const mainRect = document.getElementById('main').getBoundingClientRect();
+    return {
+      sideWidth: Math.round(document.getElementById('side').getBoundingClientRect().width),
+      mainLeft: Math.round(mainRect.left),
+      mainWidth: Math.round(mainRect.width),
+      navRight,
+      blurFilter: getComputedStyle(document.querySelector('#main .selectable-text')).filter,
+    };
+  })()`);
+  const shot15 = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
+  fs.writeFileSync(path.join(SHOT_DIR, '15_zen_focus_expanded.png'), Buffer.from(shot15.data, 'base64'));
   await sendWa({ type: 'PATCH_STATE', patch: { ux: { focusMode: false, privacyBlur: false, splashEnabled: true, splashStyle: 'aurora', showUnreadGlow: true } } });
   record(
     18,
-    'Zen Focus collapse & Privacy Blur mode',
-    uxCheck.sideWidth <= 2 && uxCheck.blurFilter.includes('blur('),
-    `sideWidth=${uxCheck.sideWidth}px, filter=${uxCheck.blurFilter}`,
+    'Zen Focus collapse (grid expands, 0 black gap) & Privacy Blur mode',
+    uxCheck.sideWidth <= 2 && uxCheck.navRight >= 58 && uxCheck.mainLeft <= uxCheck.navRight + 2 && uxCheck.mainWidth >= 1180 && uxCheck.blurFilter.includes('blur('),
+    `sideWidth=${uxCheck.sideWidth}px, mainLeft=${uxCheck.mainLeft}px(navR=${uxCheck.navRight}), mainW=${uxCheck.mainWidth}px, filter=${uxCheck.blurFilter}`,
   );
 
   // #19 Procedural Web Audio ambient soundscapes + auto-ducking
@@ -1332,11 +1342,14 @@ try {
       row.setAttribute('role', 'row');
       row.style.cssText = 'height:100%;';
       if (i === 1) row.setAttribute('aria-selected', 'true');
+      const midWrap = document.createElement('div');
+      midWrap.style.cssText = 'height:100%;border:2px solid #f59e0b;margin:2px;';
       const card = document.createElement('div');
       card.setAttribute('data-testid', 'cell-frame-container');
       card.style.cssText = 'height:100%;display:flex;align-items:center;padding:0 12px;gap:10px;';
       card.innerHTML = '<div style="width:38px;height:38px;border-radius:50%;background:#334155;flex-shrink:0;"></div><div style="flex:1;min-width:0;"><div style="font-weight:600;font-size:13.5px;color:#eef4ff;">' + n + '</div><div style="font-size:12px;color:#94a3b8;">Latest message</div></div>';
-      row.appendChild(card);
+      midWrap.appendChild(card);
+      row.appendChild(midWrap);
       li.appendChild(row);
       scroller.appendChild(li);
     });
@@ -1351,18 +1364,21 @@ try {
     const list = document.getElementById('wds-abs-list');
     const lis = Array.from(pane.querySelectorAll('[role="listitem"]'));
     const rows = Array.from(pane.querySelectorAll('[role="row"]'));
+    const mids = Array.from(pane.querySelectorAll('[role="row"] > div'));
     const cards = Array.from(pane.querySelectorAll('[data-testid="cell-frame-container"]'));
     const r0 = cards[0].getBoundingClientRect();
     const r1 = cards[1].getBoundingClientRect();
     const hit = document.elementFromPoint(r1.left + 80, r1.top + r1.height / 2);
     const fx = document.querySelector('#side .wa-studio-fx-canvas');
     const selBorderOuter = parseFloat(getComputedStyle(rows[1]).borderTopWidth) || 0;
+    const midBorder = parseFloat(getComputedStyle(mids[0]).borderTopWidth) || 0;
     const selBorderInner = parseFloat(getComputedStyle(cards[1]).borderTopWidth) || 0;
     return {
       listHeight: list.getBoundingClientRect().height,
       li0Pos: getComputedStyle(lis[0]).position,
       liOuterBorder: parseFloat(getComputedStyle(lis[0]).borderTopWidth) || 0,
       rowOuterBorder: parseFloat(getComputedStyle(rows[0]).borderTopWidth) || 0,
+      midBorder,
       cardBorder: parseFloat(getComputedStyle(cards[0]).borderTopWidth) || 0,
       selBorderOuter,
       selBorderInner,
@@ -1377,8 +1393,8 @@ try {
   fs.writeFileSync(path.join(SHOT_DIR, '12_wds_nested_side.png'), Buffer.from(shot12.data, 'base64'));
   record(
     42,
-    '2026 WDS nested virtual list (0 double borders, 72px pitch, no clip, above FX)',
-    wdsCheck && wdsStats.listHeight > 400 && wdsStats.li0Pos === 'absolute' && wdsStats.liOuterBorder === 0 && wdsStats.rowOuterBorder === 0 && wdsStats.selBorderOuter === 0 && wdsStats.cardBorder === 1 && wdsStats.selBorderInner === 1 && wdsStats.pitch === 72 && wdsStats.cardLeftOk && wdsStats.cardRightOk && wdsStats.hitNotFx,
+    '2026 WDS nested virtual list (0 double borders incl. mid-wrapper, 72px pitch, no clip, above FX)',
+    wdsCheck && wdsStats.listHeight > 400 && wdsStats.li0Pos === 'absolute' && wdsStats.liOuterBorder === 0 && wdsStats.rowOuterBorder === 0 && wdsStats.midBorder === 0 && wdsStats.selBorderOuter === 0 && wdsStats.cardBorder === 1 && wdsStats.selBorderInner === 1 && wdsStats.pitch === 72 && wdsStats.cardLeftOk && wdsStats.cardRightOk && wdsStats.hitNotFx,
     JSON.stringify(wdsStats),
   );
 

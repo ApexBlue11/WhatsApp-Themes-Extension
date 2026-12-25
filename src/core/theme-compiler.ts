@@ -200,21 +200,26 @@ ${schemaVars}
   }
 
   /* Virtual-list safe wrappers: NEVER force position/height overrides on [role="listitem"] or [role="row"]!
-     Keep outer wrappers completely transparent and borderless so nested DOMs NEVER double-border or create row gaps. */
+     Keep outer & intermediate wrappers completely transparent and borderless so nested DOMs NEVER double-border. */
   #pane-side [role="listitem"]:has([data-testid="cell-frame-container"]),
   #pane-side [role="row"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="listitem"] > div:has([data-testid="cell-frame-container"]),
+  #pane-side [role="row"] > div:has([data-testid="cell-frame-container"]),
   #pane-side [role="listitem"]:has([role="row"]),
   #pane-side [aria-selected="true"]:has([data-testid="cell-frame-container"]),
-  #pane-side [aria-selected="true"]:has([role="row"]) {
+  #pane-side [aria-selected="true"]:has([role="row"]),
+  #pane-side [aria-selected="true"]:has([role="gridcell"]) {
     background: transparent !important;
     background-color: transparent !important;
     border: 0 none transparent !important;
     box-shadow: none !important;
     outline: 0 none transparent !important;
+    margin: 0 !important;
   }
 
   /* Add gentle horizontal/vertical breathing room on virtualized outer row without breaking translateY() */
   #pane-side [role="listitem"]:has([data-testid="cell-frame-container"]),
+  #pane-side [role="listitem"]:has([role="row"]):not(:has([data-testid="cell-frame-container"])),
   #pane-side [role="row"]:has([data-testid="cell-frame-container"]):not([role="listitem"] [role="row"]) {
     padding: 3px 8px !important;
     box-sizing: border-box !important;
@@ -246,9 +251,10 @@ ${schemaVars}
     width: calc(100% - 16px) !important;
   }
 
-  /* Nested cell-frame-container inside a padded virtual row fills the padded slot cleanly */
+  /* Nested cell-frame-container (or row without cell-frame-container) inside a padded virtual row fills slot cleanly */
   #pane-side [role="listitem"] [data-testid="cell-frame-container"],
-  #pane-side [role="row"] [data-testid="cell-frame-container"] {
+  #pane-side [role="row"] [data-testid="cell-frame-container"],
+  #pane-side [role="listitem"] [role="row"]:not(:has([data-testid="cell-frame-container"])) {
     margin: 0 !important;
     width: 100% !important;
   }
@@ -256,9 +262,12 @@ ${schemaVars}
   /* Single-border cleanup: kill nested inner borders/shadows/outlines/backgrounds */
   #pane-side [data-testid="cell-frame-container"] > div,
   #pane-side [data-testid="cell-frame-container"] > div > div,
+  #pane-side [data-testid="cell-frame-container"] > div > div > div,
   #pane-side [role="gridcell"],
-  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])) > div,
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])) > div,
+  #pane-side [role="listitem"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])) > div > div,
   #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])) > div,
+  #pane-side [role="row"]:not(:has([data-testid="cell-frame-container"])) > div > div,
   #pane-side .chat-row > div {
     background: transparent !important;
     border: 0 none transparent !important;
@@ -279,11 +288,11 @@ ${schemaVars}
     transform: translateX(2px);
   }
 
-  #pane-side [aria-selected="true"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])),
+  #pane-side [aria-selected="true"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])):not(:has([role="gridcell"])),
   #pane-side [aria-selected="true"] [data-testid="cell-frame-container"],
-  #pane-side .selected:not(:has([data-testid="cell-frame-container"])),
+  #pane-side .selected:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])),
   #pane-side .selected [data-testid="cell-frame-container"],
-  #pane-side [data-active="true"]:not(:has([data-testid="cell-frame-container"])) {
+  #pane-side [data-active="true"]:not(:has([data-testid="cell-frame-container"])):not(:has([role="row"])) {
     border-color: ${t.accent} !important;
     background-color: ${hexToRgba(t.accent, 0.16)} !important;
     box-shadow: 0 0 0 1px ${hexToRgba(t.accent, 0.18)}, 0 6px 18px rgba(0, 0, 0, 0.18) !important;
@@ -971,18 +980,32 @@ ${schemaVars}
   .wa-studio-typing-dot:nth-child(2) { animation-delay: 0.14s; }
   .wa-studio-typing-dot:nth-child(3) { animation-delay: 0.28s; }` : ''}
 
-  /* Zen Focus Mode — collapses sidebar smoothly */
+  /* Zen Focus Mode — collapses sidebar AND its parent column/grid track so #main fills 100% with zero black void! */
   html.wa-studio-focus #side,
-  html.wa-studio-focus [data-testid="chatlist-panel"] {
+  html.wa-studio-focus [data-testid="chatlist-panel"],
+  html.wa-studio-focus [data-wa-studio-side-col="1"] {
+    display: none !important;
     width: 0 !important;
     min-width: 0 !important;
     max-width: 0 !important;
+    flex: 0 0 0 !important;
     opacity: 0 !important;
     padding: 0 !important;
     margin: 0 !important;
     border: 0 none transparent !important;
     overflow: hidden !important;
     pointer-events: none !important;
+  }
+  html.wa-studio-focus [data-wa-studio-grid="1"] {
+    grid-template-columns: minmax(60px, auto) 1fr !important;
+  }
+  html.wa-studio-focus [data-wa-studio-grid="1"]:not(:has([data-wa-studio-nav="1"])) {
+    grid-template-columns: 1fr !important;
+  }
+  html.wa-studio-focus #main,
+  html.wa-studio-focus [data-wa-studio-empty="1"] {
+    flex: 1 1 auto !important;
+    max-width: 100% !important;
   }
 
   /* Privacy Blur Mode — blurs names, avatars & previews until hovered */

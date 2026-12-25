@@ -193,6 +193,42 @@ export class SelectorRegistry {
     });
     if (emptyCandidate) emptyCandidate.setAttribute('data-wa-studio-empty', '1');
 
+    // 3. Tag dedicated sidebar column wrapper & shared grid parent so Zen Focus Mode collapses the full track cleanly
+    let sideCol: Element | null = null;
+    let gridParent: Element | null = null;
+    const stageEl = mainEl || emptyCandidate;
+    if (sideEl && stageEl) {
+      let cur: Element | null = sideEl;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const p: Element | null = cur.parentElement;
+        if (!p) break;
+        if (p.contains(stageEl)) {
+          if (cur !== sideEl && !cur.contains(stageEl) && (!navCandidate || !cur.contains(navCandidate))) {
+            sideCol = cur;
+          }
+          if (getComputedStyle(p).display.includes('grid')) {
+            gridParent = p;
+          }
+          break;
+        }
+        cur = p;
+      }
+      // Also detect grid wrapper one level up if stageEl sits in a sibling flex wrapper
+      if (!gridParent && sideEl.parentElement && getComputedStyle(sideEl.parentElement).display.includes('grid')) {
+        gridParent = sideEl.parentElement;
+      }
+    }
+    if (!document.documentElement.classList.contains('wa-studio-focus')) {
+      document.querySelectorAll('[data-wa-studio-side-col="1"]').forEach((el) => {
+        if (el !== sideCol) el.removeAttribute('data-wa-studio-side-col');
+      });
+      if (sideCol) sideCol.setAttribute('data-wa-studio-side-col', '1');
+      document.querySelectorAll('[data-wa-studio-grid="1"]').forEach((el) => {
+        if (el !== gridParent) el.removeAttribute('data-wa-studio-grid');
+      });
+      if (gridParent) gridParent.setAttribute('data-wa-studio-grid', '1');
+    }
+
     return { navRail: navCandidate, emptyStage: emptyCandidate };
   }
 
