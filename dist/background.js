@@ -79,7 +79,9 @@
       enterPulse: true,
       typingWave: true,
       chatEnterAnim: true,
-      preferWorker: true
+      preferWorker: true,
+      autoMatchWallpaper: false,
+      autoRotateMinutes: 0
     },
     audio: {
       mode: "off",

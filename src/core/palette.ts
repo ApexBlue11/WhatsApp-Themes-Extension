@@ -1,4 +1,4 @@
-import { ThemeTokens, clamp } from '../schema/tokens';
+import { FxMode, ThemeTokens, clamp } from '../schema/tokens';
 
 export interface RGB {
   r: number;
@@ -223,4 +223,25 @@ export function applyChameleonPalette(
     incomingText: tokens.wcagAutoContrast ? ensureReadableText(tokens.incomingText, incomingBg) : tokens.incomingText,
     outgoingText: tokens.wcagAutoContrast ? ensureReadableText(tokens.outgoingText, outgoingBg) : tokens.outgoingText,
   };
+}
+
+// Suggests compatible weather FX moods ordered by best visual match to the active wallpaper palette
+export function getCompatibleFxForPalette(palette: ExtractedPalette | null): FxMode[] {
+  if (!palette) return ['aurora', 'snow', 'rain-glass', 'fireflies', 'sakura', 'autumn', 'bokeh', 'rain'];
+  const { hue, brightness } = palette;
+  const domHsl = rgbToHsl(hexToRgb(palette.dominant));
+  if (domHsl.s < 0.16) {
+    return brightness >= 0.45 ? ['snow', 'rain-glass', 'bokeh'] : ['rain-glass', 'rain', 'aurora'];
+  }
+  if (hue >= 305 && hue <= 352) return ['sakura', 'bokeh', 'fireflies'];
+  if (hue >= 12 && hue <= 48) return brightness < 0.62 ? ['autumn', 'fireflies', 'bokeh'] : ['bokeh', 'autumn', 'fireflies'];
+  if (hue >= 38 && hue <= 62) return ['bokeh', 'fireflies', 'autumn'];
+  if (hue >= 180 && hue <= 235) return brightness >= 0.50 ? ['snow', 'aurora', 'rain-glass'] : ['rain-glass', 'rain', 'aurora'];
+  if (hue >= 235 && hue <= 305) return ['aurora', 'fireflies', 'rain-glass'];
+  if (hue >= 75 && hue <= 180) return brightness < 0.45 ? ['fireflies', 'aurora', 'rain-glass'] : ['bokeh', 'fireflies', 'sakura'];
+  return ['aurora', 'fireflies', 'bokeh'];
+}
+
+export function suggestFxForPalette(palette: ExtractedPalette | null): FxMode {
+  return getCompatibleFxForPalette(palette)[0];
 }

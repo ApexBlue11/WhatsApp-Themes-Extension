@@ -12,7 +12,7 @@ import {
   sanitizeState,
 } from '../schema/tokens';
 import { ChatIdentity } from './identity';
-import { ExtractedPalette, applyChameleonPalette, ensureReadableText } from './palette';
+import { ExtractedPalette, applyChameleonPalette, ensureReadableText, getCompatibleFxForPalette } from './palette';
 import { SCENE_PRESETS, resolveTimeOfDayScene, resolveWeatherFx } from './scenes';
 import { loadState, saveState } from './storage';
 
@@ -39,6 +39,7 @@ export class StudioStore {
   private snapshotA: StudioState | null = null;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private chameleonPalette: ExtractedPalette | null = null;
+  private autoRotateIdx = 0;
 
   async init(): Promise<StudioState> {
     const saved = await loadState();
@@ -69,7 +70,25 @@ export class StudioStore {
   }
 
   setChameleonPalette(palette: ExtractedPalette | null): void {
+    const prev = this.chameleonPalette;
     this.chameleonPalette = palette;
+    if (palette && prev) {
+      const dh = Math.abs(palette.hue - prev.hue);
+      const hueDiff = Math.min(dh, 360 - dh);
+      if (hueDiff > 25) this.autoRotateIdx = 0;
+    } else if (palette && !prev) {
+      this.autoRotateIdx = 0;
+    }
+  }
+
+  stepAutoRotateFx(): FxMode {
+    this.autoRotateIdx = (this.autoRotateIdx + 1) % 8;
+    const pool = getCompatibleFxForPalette(this.chameleonPalette);
+    return pool[this.autoRotateIdx % pool.length];
+  }
+
+  getAutoRotateIdx(): number {
+    return this.autoRotateIdx;
   }
 
   getChameleonPalette(): ExtractedPalette | null {
@@ -240,6 +259,13 @@ export class StudioStore {
     const weatherFx = resolveWeatherFx(st.scenes.weatherSync);
     if (weatherFx) {
       chatFx = weatherFx;
+    } else if (st.fx.autoMatchWallpaper || st.fx.autoRotateMinutes > 0) {
+      const compat = getCompatibleFxForPalette(this.chameleonPalette);
+      if (st.fx.autoMatchWallpaper && this.chameleonPalette) {
+        chatFx = compat[this.autoRotateIdx % compat.length];
+      } else if (st.fx.autoRotateMinutes > 0 && this.autoRotateIdx > 0) {
+        chatFx = compat[this.autoRotateIdx % compat.length];
+      }
     }
 
     // 3. Rule-based chat groups (Groups / Favorites / Contains / Regex)

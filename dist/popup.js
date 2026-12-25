@@ -293,7 +293,9 @@
       enterPulse: true,
       typingWave: true,
       chatEnterAnim: true,
-      preferWorker: true
+      preferWorker: true,
+      autoMatchWallpaper: false,
+      autoRotateMinutes: 0
     },
     audio: {
       mode: "off",
@@ -483,7 +485,9 @@
         enterPulse: typeof fxRaw.enterPulse === "boolean" ? fxRaw.enterPulse : true,
         typingWave: typeof fxRaw.typingWave === "boolean" ? fxRaw.typingWave : true,
         chatEnterAnim: typeof fxRaw.chatEnterAnim === "boolean" ? fxRaw.chatEnterAnim : true,
-        preferWorker: typeof fxRaw.preferWorker === "boolean" ? fxRaw.preferWorker : true
+        preferWorker: typeof fxRaw.preferWorker === "boolean" ? fxRaw.preferWorker : true,
+        autoMatchWallpaper: typeof fxRaw.autoMatchWallpaper === "boolean" ? fxRaw.autoMatchWallpaper : false,
+        autoRotateMinutes: typeof fxRaw.autoRotateMinutes === "number" ? clamp(fxRaw.autoRotateMinutes, 0, 120) : 0
       },
       audio: {
         mode: soundMode,

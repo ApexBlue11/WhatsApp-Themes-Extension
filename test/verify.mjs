@@ -1453,11 +1453,50 @@ try {
     ['snow', '22_fx_snow_crystals.png'],
   ];
   for (const [mode, fname] of fxGallery) {
-    await sendWa({ type: 'PATCH_STATE', patch: { fx: { mode, sidebarMode: mode, density: 1.25, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true } } });
+    await sendWa({ type: 'PATCH_STATE', patch: { fx: { mode, sidebarMode: mode, density: 1.25, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true, autoMatchWallpaper: false, autoRotateMinutes: 0 } } });
     await wait(mode === 'fireflies' ? 950 : 650);
     const shotFx = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
     fs.writeFileSync(path.join(SHOT_DIR, fname), Buffer.from(shotFx.data, 'base64'));
   }
+
+  // #45 Capture Rain-Glass over a rich colorful wallpaper (blurry window + razor-sharp inverted clear water drops!)
+  await sendWa({
+    type: 'PATCH_STATE',
+    patch: {
+      media: { chat: { ...dropDiag.media.chat, mode: 'image', mediaId: metaWarm.id, dim: 0.08, blur: 0 }, sidebar: { ...dropDiag.media.sidebar, mode: 'image', mediaId: metaCool.id, dim: 0.12, blur: 0 } },
+      fx: { mode: 'rain-glass', sidebarMode: 'rain-glass', density: 1.15, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true, autoMatchWallpaper: false, autoRotateMinutes: 0 },
+    },
+  });
+  await wait(800);
+  const shotRgWp = await cdp.send('Page.captureScreenshot', { format: 'png' }, waSid);
+  fs.writeFileSync(path.join(SHOT_DIR, '23_fx_rain_glass_wallpaper.png'), Buffer.from(shotRgWp.data, 'base64'));
+
+  // #45 Smart wallpaper-matched auto-weather FX + mood rotation
+  await sendWa({
+    type: 'PATCH_STATE',
+    patch: {
+      chameleon: { enabled: true, strength: 0.75, source: 'chat', tintFx: true },
+      media: { chat: { ...dropDiag.media.chat, mode: 'image', mediaId: metaWarm.id }, sidebar: dropDiag.media.sidebar },
+      fx: { mode: 'aurora', sidebarMode: 'auto', density: 1, speed: 1, fpsCap: 60, capAccumulation: 0.7, dripChance: 0.3, composeAtmosphere: true, preferWorker: true, keywordBursts: true, enterPulse: true, typingWave: true, chatEnterAnim: true, autoMatchWallpaper: true, autoRotateMinutes: 5 },
+    },
+  });
+  await wait(400);
+  const autoWarm = (await sendWa({ type: 'GET_DIAGNOSTIC' })).effective.chatFx;
+  const rotNext = (await sendWa({ type: 'STEP_MOOD_FX' })).fx;
+  await sendWa({
+    type: 'PATCH_STATE',
+    patch: {
+      media: { chat: { ...dropDiag.media.chat, mode: 'image', mediaId: metaCool.id }, sidebar: dropDiag.media.sidebar },
+    },
+  });
+  await wait(400);
+  const autoCool = (await sendWa({ type: 'GET_DIAGNOSTIC' })).effective.chatFx;
+  record(
+    45,
+    'Auto-match Weather FX to wallpaper & compatible mood rotation',
+    autoWarm && autoCool && autoWarm !== autoCool && rotNext && rotNext !== autoWarm,
+    `warm=${autoWarm} -> rotated=${rotNext} -> cool=${autoCool}`,
+  );
 
   // #44 Query Chrome's own internal extension error viewer (chrome://extensions/?errors=<extId>)
   const { targetId: extErrTargetId } = await cdp.send('Target.createTarget', { url: `chrome://extensions/?errors=${extId}` });

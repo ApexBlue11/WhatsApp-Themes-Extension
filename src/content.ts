@@ -26,6 +26,8 @@ let lastChatId = '';
 let tabVisible = document.visibilityState === 'visible' && document.hasFocus();
 let forcedHidden: boolean | null = null;
 let sheenRaf = 0;
+let autoRotateTimer: ReturnType<typeof setInterval> | null = null;
+let lastAutoRotateMs = 0;
 let pendingPointer = { x: 0.5, y: 0.5, clientX: 0, clientY: 0, target: null as Element | null };
 let lastRenderReport: ReturnType<typeof selectors.probe> | null = null;
 
@@ -37,8 +39,9 @@ function isVisible(): boolean {
 const media = new MediaCompositor(
   (palette) => {
     store.setChameleonPalette(palette);
-    if (store.getState().chameleon.enabled) {
-      renderAll('style');
+    const st = store.getState();
+    if (st.chameleon.enabled || st.fx.autoMatchWallpaper) {
+      renderAll(st.fx.autoMatchWallpaper ? 'all' : 'style');
     }
   },
   (blob) => {
@@ -115,6 +118,8 @@ function buildCommands(): CommandItem[] {
     { id: 'toggle-focus', title: 'Toggle Zen Focus Mode (collapse sidebar)', category: 'UX', keywords: 'zen focus sidebar hide collapse', run: () => { store.commit((d) => { d.ux.focusMode = !d.ux.focusMode; }, { scope: 'ux', immediatePersist: true }); } },
     { id: 'toggle-privacy', title: 'Toggle Privacy Blur Mode', category: 'UX', keywords: 'privacy blur hide names avatars', run: () => { store.commit((d) => { d.ux.privacyBlur = !d.ux.privacyBlur; }, { scope: 'ux', immediatePersist: true }); } },
     { id: 'toggle-chameleon', title: 'Toggle Chameleon Auto-Palette', category: 'Style', keywords: 'chameleon wallpaper color auto', run: () => { store.commit((d) => { d.chameleon.enabled = !d.chameleon.enabled; }, { scope: 'style', immediatePersist: true }); } },
+    { id: 'toggle-auto-weather', title: 'Match Weather FX to Wallpaper', category: 'FX', keywords: 'auto weather wallpaper match smart mood', run: () => { store.commit((d) => { d.fx.autoMatchWallpaper = !d.fx.autoMatchWallpaper; }, { scope: 'fx', immediatePersist: true }); overlay.toast(`Auto-match Weather: ${store.getState().fx.autoMatchWallpaper ? 'ON' : 'OFF'}`); } },
+    { id: 'next-mood-fx', title: 'Next Compatible Mood FX', category: 'FX', keywords: 'rotate mood weather next change', run: () => { const next = store.stepAutoRotateFx(); renderAll('fx'); overlay.toast(`Mood FX: ${FX_LABELS[next]}`); } },
     { id: 'open-inspector', title: 'Point & Paint Inspector', category: 'Studio', keywords: 'inspect click style popover', run: () => { overlay.toggleInspector(true); } },
     { id: 'save-snapshot-a', title: 'Capture Snapshot A (for Compare)', category: 'Compare', keywords: 'snapshot compare save a/b', run: () => { void store.saveSnapshotA(); overlay.toast('Captured Snapshot A'); } },
     { id: 'toggle-compare', title: 'Toggle A/B Split-Screen Compare', category: 'Compare', keywords: 'compare split curtain diff a/b', run: () => { if (overlay.isCompareOpen()) overlay.closeCompare(); else overlay.openCompare(50); } },
@@ -202,6 +207,50 @@ function buildCommands(): CommandItem[] {
   return cmds;
 }
 
+function tagNativeDoodleLayers(mainEl: HTMLElement | null): void {
+  if (!mainEl) return;
+  const mr = mainEl.getBoundingClientRect();
+  if (mr.width < 120 || mr.height < 120) return;
+  mainEl.querySelectorAll('div, span').forEach((node) => {
+    const el = node as HTMLElement;
+    if (
+      el.classList.contains('wa-studio-media-layer') ||
+      el.classList.contains('wa-studio-media-stage') ||
+      el.closest('.wa-studio-media-layer, header, footer, .message-in, .message-out, [data-msg-dir]')
+    ) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < mr.width * 0.65 || r.height < mr.height * 0.55) return;
+    const cs = getComputedStyle(el);
+    if (
+      (cs.backgroundImage && cs.backgroundImage.includes('url(')) ||
+      (cs.maskImage && cs.maskImage.includes('url(')) ||
+      (cs.webkitMaskImage && cs.webkitMaskImage.includes('url('))
+    ) {
+      el.setAttribute('data-wa-studio-doodle', '1');
+    }
+  });
+}
+
+function syncAutoRotateTimer(): void {
+  const mins = store.getState().fx.autoRotateMinutes || 0;
+  if (mins <= 0 || !store.getState().enabled) {
+    if (autoRotateTimer) { clearInterval(autoRotateTimer); autoRotateTimer = null; }
+    return;
+  }
+  if (autoRotateTimer) return;
+  lastAutoRotateMs = Date.now();
+  autoRotateTimer = setInterval(() => {
+    const st = store.getState();
+    const m = st.fx.autoRotateMinutes || 0;
+    if (!st.enabled || m <= 0 || !isVisible()) return;
+    if (Date.now() - lastAutoRotateMs >= m * 60_000) {
+      lastAutoRotateMs = Date.now();
+      store.stepAutoRotateFx();
+      renderAll('fx');
+    }
+  }, 5000);
+}
+
 function renderAll(_scope: DiffScope = 'all'): void {
   try {
     const st = store.getState();
@@ -213,6 +262,7 @@ function renderAll(_scope: DiffScope = 'all'): void {
     themeCompiler.apply(st, effective);
 
     const mainEl = selectors.query('main') as HTMLElement | null;
+    if (st.enabled && mainEl) tagNativeDoodleLayers(mainEl);
     const stageEl = mainEl || (emptyStage as HTMLElement | null);
     const sideEl = selectors.query('sidebar') as HTMLElement | null;
     const vis = isVisible();
@@ -224,6 +274,7 @@ function renderAll(_scope: DiffScope = 'all'): void {
     const fxAccent = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.accent : effective.tokens.accent;
     const fxSecondary = st.chameleon.enabled && st.chameleon.tintFx && chamPal ? chamPal.secondary : '#6366f1';
     fxEngine.apply(stageEl, sideEl, effective.chatFx, effective.sidebarFx, st.fx, fxAccent, fxSecondary, st.enabled, vis);
+    syncAutoRotateTimer();
     ambientAudio.apply(st.enabled ? st.audio : { ...st.audio, mode: 'off' }, vis);
 
     if (currentChat.id && currentChat.id !== lastChatId) {
@@ -603,6 +654,12 @@ async function handleRuntimeMessage(msg: Record<string, unknown>): Promise<unkno
     const ok = fxEngine.spawnSingleDrip();
     const st = fxEngine.getStats();
     return { ok, dripCount: st.dripCount, lastShedKind: st.lastShedKind };
+  }
+
+  if (type === 'STEP_MOOD_FX') {
+    const next = store.stepAutoRotateFx();
+    renderAll('fx');
+    return { ok: true, fx: next };
   }
 
   if (type === 'COMPOSE_KICK') {

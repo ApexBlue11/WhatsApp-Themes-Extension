@@ -328,10 +328,11 @@ ${schemaVars}
     background-color: transparent !important;
   }
 
-  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & pseudo-layers) when theming */
+  /* Strip WhatsApp's native tile doodle overlay (including newer WDS nesting & runtime-tagged layers) when theming */
   #main [data-asset-chat-background-dark],
   #main [data-asset-chat-background-light],
   #main [data-testid="chat-background"],
+  #main [data-wa-studio-doodle="1"],
   #main div[style*="chat-background"],
   #main [data-testid="conversation-panel-body"] > div[style*="background-image"],
   #main [data-testid="conversation-panel-body"] > div > div[style*="background-image"],
@@ -340,6 +341,8 @@ ${schemaVars}
   #main > div[style*="background-image"] {
     opacity: 0 !important;
     background-image: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }
 
   /* Message Bubbles — smooth chameleon morph + single clean border + sheen */
@@ -530,6 +533,10 @@ ${schemaVars}
     height: 100%;
     z-index: -1;
     pointer-events: none;
+  }
+  .wa-studio-fx-canvas[data-fx-mode="rain-glass"] {
+    backdrop-filter: blur(3px) saturate(112%);
+    -webkit-backdrop-filter: blur(3px) saturate(112%);
   }
 
   /* Sleek thin dark-glass scrollbars */
@@ -1018,7 +1025,13 @@ ${schemaVars}
   html.wa-studio-privacy #pane-side [data-testid="last-msg-status"],
   html.wa-studio-privacy #pane-side img,
   html.wa-studio-privacy #main header span[title],
+  html.wa-studio-privacy #main header [data-testid="conversation-info-header-chat-title"],
+  html.wa-studio-privacy #main header span[dir="auto"],
+  html.wa-studio-privacy #main header h2,
   html.wa-studio-privacy #main header img,
+  html.wa-studio-privacy #main [data-testid="author"],
+  html.wa-studio-privacy #main [data-testid="quoted-mention"],
+  html.wa-studio-privacy #main [data-testid="quoted-message"] span[dir="auto"],
   html.wa-studio-privacy #main .selectable-text,
   html.wa-studio-privacy #main .message-text {
     filter: blur(7px) !important;

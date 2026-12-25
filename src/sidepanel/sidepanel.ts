@@ -264,6 +264,10 @@ function renderStylePane(): void {
     state.chameleon.tintFx = v;
     void commitAndSync(true);
   }));
+  chamCard.appendChild(makeCheckRow('Auto-match FX to wallpaper mood', state.fx.autoMatchWallpaper, (v) => {
+    state.fx.autoMatchWallpaper = v;
+    void commitAndSync(true);
+  }));
   chamCard.appendChild(makeSliderRow('Morph strength', state.chameleon.strength, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => {
     state.chameleon.strength = v;
     void commitAndSync(false);
@@ -533,6 +537,7 @@ function renderFxPane(): void {
     makeSliderRow('FPS cap', state.fx.fpsCap, 15, 60, 5, (v) => `${v}`, (v) => { state.fx.fpsCap = v; void commitAndSync(false); }),
     makeSliderRow('Cap / frost pile-up', state.fx.capAccumulation, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.fx.capAccumulation = v; void commitAndSync(false); }),
     makeSliderRow('Shed / drip rate', state.fx.dripChance, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => { state.fx.dripChance = v; void commitAndSync(false); }),
+    makeCheckRow('Auto-match FX to wallpaper', state.fx.autoMatchWallpaper, (v) => { state.fx.autoMatchWallpaper = v; void commitAndSync(true); }),
     makeCheckRow('Compose bar edge FX', state.fx.composeAtmosphere, (v) => { state.fx.composeAtmosphere = v; void commitAndSync(true); }),
     makeCheckRow('Off-thread Worker', state.fx.preferWorker, (v) => { state.fx.preferWorker = v; void commitAndSync(true); }),
     makeCheckRow('Keyword bursts', state.fx.keywordBursts, (v) => { state.fx.keywordBursts = v; void commitAndSync(true); }),
@@ -540,11 +545,33 @@ function renderFxPane(): void {
     makeCheckRow('Typing wave dots', state.fx.typingWave, (v) => { state.fx.typingWave = v; void commitAndSync(true); }),
     makeCheckRow('Chat enter anim', state.fx.chatEnterAnim, (v) => { state.fx.chatEnterAnim = v; void commitAndSync(true); }),
   );
+  const rotRow = document.createElement('div');
+  rotRow.className = 'row';
+  rotRow.innerHTML = '<label>Auto-rotate mood FX</label>';
+  const rotSel = document.createElement('select');
+  for (const mins of [0, 2, 5, 10, 20, 30]) {
+    const o = document.createElement('option');
+    o.value = String(mins);
+    o.textContent = mins === 0 ? 'Off' : `Every ${mins} min`;
+    o.selected = state.fx.autoRotateMinutes === mins;
+    rotSel.appendChild(o);
+  }
+  rotSel.onchange = () => { state.fx.autoRotateMinutes = Number(rotSel.value); void commitAndSync(true); };
+  rotRow.appendChild(rotSel);
+  fxCard.appendChild(rotRow);
+
   const burstBtn = document.createElement('button');
   burstBtn.className = 'btn-primary';
   burstBtn.textContent = 'Test Celebratory Burst';
   burstBtn.onclick = () => { void sendToWa({ type: 'TRIGGER_BURST', text: 'congrats' }); };
-  fxCard.appendChild(burstBtn);
+  const nextMoodBtn = document.createElement('button');
+  nextMoodBtn.className = 'chip-btn';
+  nextMoodBtn.textContent = 'Switch to Next Fitting FX';
+  nextMoodBtn.onclick = async () => {
+    const r = await sendToWa({ type: 'STEP_MOOD_FX' });
+    if (r?.ok) setStatus(`Switched mood FX -> ${r.fx}`);
+  };
+  fxCard.append(burstBtn, nextMoodBtn);
   el.appendChild(fxCard);
 
   // Ambient Web Audio Soundscapes

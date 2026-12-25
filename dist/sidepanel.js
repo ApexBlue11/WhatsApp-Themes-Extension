@@ -293,7 +293,9 @@
       enterPulse: true,
       typingWave: true,
       chatEnterAnim: true,
-      preferWorker: true
+      preferWorker: true,
+      autoMatchWallpaper: false,
+      autoRotateMinutes: 0
     },
     audio: {
       mode: "off",
@@ -483,7 +485,9 @@
         enterPulse: typeof fxRaw.enterPulse === "boolean" ? fxRaw.enterPulse : true,
         typingWave: typeof fxRaw.typingWave === "boolean" ? fxRaw.typingWave : true,
         chatEnterAnim: typeof fxRaw.chatEnterAnim === "boolean" ? fxRaw.chatEnterAnim : true,
-        preferWorker: typeof fxRaw.preferWorker === "boolean" ? fxRaw.preferWorker : true
+        preferWorker: typeof fxRaw.preferWorker === "boolean" ? fxRaw.preferWorker : true,
+        autoMatchWallpaper: typeof fxRaw.autoMatchWallpaper === "boolean" ? fxRaw.autoMatchWallpaper : false,
+        autoRotateMinutes: typeof fxRaw.autoRotateMinutes === "number" ? clamp(fxRaw.autoRotateMinutes, 0, 120) : 0
       },
       audio: {
         mode: soundMode,
@@ -1200,6 +1204,10 @@
       state.chameleon.tintFx = v;
       void commitAndSync(true);
     }));
+    chamCard.appendChild(makeCheckRow("Auto-match FX to wallpaper mood", state.fx.autoMatchWallpaper, (v) => {
+      state.fx.autoMatchWallpaper = v;
+      void commitAndSync(true);
+    }));
     chamCard.appendChild(makeSliderRow("Morph strength", state.chameleon.strength, 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`, (v) => {
       state.chameleon.strength = v;
       void commitAndSync(false);
@@ -1507,6 +1515,10 @@
         state.fx.dripChance = v;
         void commitAndSync(false);
       }),
+      makeCheckRow("Auto-match FX to wallpaper", state.fx.autoMatchWallpaper, (v) => {
+        state.fx.autoMatchWallpaper = v;
+        void commitAndSync(true);
+      }),
       makeCheckRow("Compose bar edge FX", state.fx.composeAtmosphere, (v) => {
         state.fx.composeAtmosphere = v;
         void commitAndSync(true);
@@ -1532,13 +1544,37 @@
         void commitAndSync(true);
       })
     );
+    const rotRow = document.createElement("div");
+    rotRow.className = "row";
+    rotRow.innerHTML = "<label>Auto-rotate mood FX</label>";
+    const rotSel = document.createElement("select");
+    for (const mins of [0, 2, 5, 10, 20, 30]) {
+      const o = document.createElement("option");
+      o.value = String(mins);
+      o.textContent = mins === 0 ? "Off" : `Every ${mins} min`;
+      o.selected = state.fx.autoRotateMinutes === mins;
+      rotSel.appendChild(o);
+    }
+    rotSel.onchange = () => {
+      state.fx.autoRotateMinutes = Number(rotSel.value);
+      void commitAndSync(true);
+    };
+    rotRow.appendChild(rotSel);
+    fxCard.appendChild(rotRow);
     const burstBtn = document.createElement("button");
     burstBtn.className = "btn-primary";
     burstBtn.textContent = "Test Celebratory Burst";
     burstBtn.onclick = () => {
       void sendToWa({ type: "TRIGGER_BURST", text: "congrats" });
     };
-    fxCard.appendChild(burstBtn);
+    const nextMoodBtn = document.createElement("button");
+    nextMoodBtn.className = "chip-btn";
+    nextMoodBtn.textContent = "Switch to Next Fitting FX";
+    nextMoodBtn.onclick = async () => {
+      const r = await sendToWa({ type: "STEP_MOOD_FX" });
+      if (r?.ok) setStatus(`Switched mood FX -> ${r.fx}`);
+    };
+    fxCard.append(burstBtn, nextMoodBtn);
     el.appendChild(fxCard);
     const audCard = document.createElement("div");
     audCard.className = "card";

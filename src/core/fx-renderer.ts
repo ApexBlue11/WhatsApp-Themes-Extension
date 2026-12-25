@@ -153,8 +153,10 @@ void main() {
 }
 `;
 
-// Real WebGL2 Rain-on-Glass Refraction Fragment Shader:
-// Samples the active wallpaper texture (uBackdrop) and distorts UVs through each sliding raindrop lens + condensation trail.
+// Real WebGL2 Rain-on-Glass Refraction Fragment Shader (Heartfelt-inspired):
+// Gravity moves drops DOWNWARD (uv.y = 0 top -> uv.y = 1 bottom).
+// Blurs the foggy window backdrop with a 9-tap kernel while keeping crystal-clear magnified
+// refraction SHARP inside each large water drop & its wiped vertical bead wake!
 const RAIN_GLASS_FRAG = `#version 300 es
 precision mediump float;
 in vec2 vUv;
@@ -169,79 +171,114 @@ uniform float uHasBackdrop;
 float h11(float n) { return fract(sin(n) * 43758.5453123); }
 float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
 
-vec3 dropLayer(vec2 uv, float t, float cols, float speed) {
+vec3 blurBackdrop(vec2 uv, float r) {
+  vec2 texel = r / max(vec2(64.0), uRes);
+  vec3 sum = texture(uBackdrop, clamp(uv, 0.002, 0.998)).rgb * 0.24;
+  sum += texture(uBackdrop, clamp(uv + vec2(texel.x, 0.0), 0.002, 0.998)).rgb * 0.11;
+  sum += texture(uBackdrop, clamp(uv - vec2(texel.x, 0.0), 0.002, 0.998)).rgb * 0.11;
+  sum += texture(uBackdrop, clamp(uv + vec2(0.0, texel.y), 0.002, 0.998)).rgb * 0.11;
+  sum += texture(uBackdrop, clamp(uv - vec2(0.0, texel.y), 0.002, 0.998)).rgb * 0.11;
+  sum += texture(uBackdrop, clamp(uv + texel, 0.002, 0.998)).rgb * 0.08;
+  sum += texture(uBackdrop, clamp(uv - texel, 0.002, 0.998)).rgb * 0.08;
+  sum += texture(uBackdrop, clamp(uv + vec2(texel.x, -texel.y), 0.002, 0.998)).rgb * 0.08;
+  sum += texture(uBackdrop, clamp(uv + vec2(-texel.x, texel.y), 0.002, 0.998)).rgb * 0.08;
+  return sum;
+}
+
+vec4 dropLayer(vec2 uv, float t, float cols, float speed) {
   float aspect = uRes.y / max(1.0, uRes.x);
-  // Keep physical droplet proportions consistent across wide #main and narrow #side
-  float effCols = max(3.5, cols * (uRes.x / 900.0));
-  vec2 st = uv * vec2(effCols, effCols * aspect * 0.42);
+  // Keep droplet aspect & hero scale consistent on both wide #main and narrow #side
+  float effCols = max(2.8, cols * (uRes.x / 980.0));
+  vec2 st = uv * vec2(effCols, effCols * aspect * 0.56);
   vec2 id = floor(st);
   vec2 gv = fract(st) - 0.5;
   float seed = h21(id);
-  float isActive = step(0.32, seed);
-  float ySpeed = speed * (0.6 + seed * 0.75);
-  float dropY = fract(-t * ySpeed + seed * 6.283) * 0.62 - 0.31;
-  // Clamp lateral wobble inside cell margins so drops NEVER clip flat on cell borders
-  float x = (h11(seed * 91.7) - 0.5) * 0.34 + sin(gv.y * 10.0 + seed * 20.0 + t * 1.4) * 0.035;
+  float isActive = step(0.36, seed);
+
+  // Gravity: uv.y = 0 (top) -> 1 (bottom), so +t makes dropY travel DOWNWARD!
+  float ySpeed = speed * (0.55 + seed * 0.72);
+  float cycle = fract(t * ySpeed + seed * 6.283);
+  float dropY = cycle * 0.68 - 0.34;
+  float wobble = sin((cycle * 8.0 + seed * 19.0)) * 0.038;
+  float x = clamp((h11(seed * 91.7) - 0.5) * 0.28 + wobble, -0.24, 0.24);
+
   vec2 d = gv - vec2(x, dropY);
-  // Gentle aspect correction so drops look round-teardrop, never stretched slabs
-  vec2 ds = vec2(d.x, d.y * (d.y > 0.0 ? 0.85 : 1.12));
+  // Gravity teardrop: heavier fuller bulge at bottom (d.y > 0), slightly tapered top (d.y < 0)
+  vec2 ds = vec2(d.x, d.y * (d.y > 0.0 ? 0.80 : 1.12));
   float dist = length(ds);
-  float rad = 0.085 + h11(seed * 17.3) * 0.045;
-  float mainDrop = (1.0 - smoothstep(rad * 0.25, rad, dist)) * isActive;
+  float rad = 0.135 + h11(seed * 17.3) * 0.065;
+  float mainDrop = (1.0 - smoothstep(rad * 0.78, rad, dist)) * isActive;
+  float mainRim = smoothstep(rad * 0.62, rad * 0.90, dist) * (1.0 - smoothstep(rad * 0.90, rad * 1.03, dist)) * isActive;
 
-  // True circular micro-beads left behind in wiped wake (zero square artifacts, strictly ascending smoothstep!)
-  float wakeRange = smoothstep(dropY, dropY + 0.04, gv.y) * (1.0 - smoothstep(dropY + 0.08, dropY + 0.32, gv.y));
-  float beadY = fract((gv.y + 0.5) * 7.5) - 0.5;
-  float beadX = (gv.x - x) * 7.5;
+  // Clear wiped trail + circular trailing micro-beads sitting ABOVE the falling drop (gv.y < dropY)
+  float wakeRange = smoothstep(dropY - 0.36, dropY - 0.08, gv.y) * (1.0 - smoothstep(dropY - 0.05, dropY, gv.y));
+  float wakeChannel = (1.0 - smoothstep(0.015, rad * 0.52, abs(gv.x - x))) * wakeRange * isActive * (1.0 - mainDrop);
+  float beadY = fract((gv.y + 0.5) * 6.8) - 0.5;
+  float beadX = (gv.x - x) * 6.8;
   float beadDist = length(vec2(beadX, beadY));
-  float beadCell = h21(id + vec2(floor((gv.y + 0.5) * 7.5) * 1.37, 2.13));
-  float bead = (1.0 - smoothstep(0.06, 0.28, beadDist)) * step(0.45, beadCell) * wakeRange * isActive * (1.0 - mainDrop);
+  float beadCell = h21(id + vec2(floor((gv.y + 0.5) * 6.8) * 1.37, 2.13));
+  float bead = (1.0 - smoothstep(0.14, 0.34, beadDist)) * step(0.46, beadCell) * wakeRange * isActive * (1.0 - mainDrop);
 
-  vec2 mainNorm = mainDrop * (ds / max(0.001, dist)) * 0.52;
-  vec2 beadNorm = bead * (vec2(beadX, beadY) / max(0.001, beadDist)) * 0.22;
-  return vec3(mainNorm + beadNorm, max(mainDrop, bead * 0.58));
+  // Spherical dome surface normal inside drop (0 at center, steep toward rim)
+  vec2 mainNorm = mainDrop * (ds / max(0.001, rad));
+  vec2 beadNorm = bead * (vec2(beadX, beadY) / 0.34) * 0.55;
+  return vec4(mainNorm + beadNorm, max(mainDrop, bead * 0.85), max(mainRim, wakeChannel * 0.45));
 }
 
 void main() {
   vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
   float t = uTime;
-  vec3 l1 = dropLayer(uv, t, 7.5 + uDensity * 2.5, 0.12);
-  vec3 l2 = dropLayer(uv + vec2(0.41, 0.23), t * 0.78, 12.0 + uDensity * 3.0, 0.08);
+  vec4 l1 = dropLayer(uv, t, 5.2 + uDensity * 1.4, 0.10);
+  vec4 l2 = dropLayer(uv + vec2(0.43, 0.27), t * 0.78, 8.0 + uDensity * 2.0, 0.065);
 
-  // Subtle jittered round static mist beads
-  vec2 mistScale = vec2(max(12.0, uRes.x / 36.0), max(12.0, uRes.y / 36.0));
+  // Clear round resting condensation droplets scattered organically on the window
+  vec2 mistScale = vec2(max(10.0, uRes.x / 52.0), max(10.0, uRes.y / 52.0));
   vec2 mistGrid = uv * mistScale;
   vec2 mid = floor(mistGrid);
   vec2 mgv = fract(mistGrid) - 0.5;
   float ms = h21(mid);
-  vec2 mOff = (vec2(h21(mid + 3.1), h21(mid + 7.7)) - 0.5) * 0.55;
-  float mRad = 0.08 + h11(ms * 37.2) * 0.07;
+  vec2 mOff = (vec2(h21(mid + 3.1), h21(mid + 7.7)) - 0.5) * 0.46;
+  float mRad = 0.12 + h11(ms * 37.2) * 0.09;
   vec2 md = mgv - mOff;
-  float mDrop = (1.0 - smoothstep(mRad * 0.2, mRad, length(md))) * step(0.68, ms) * (1.0 - clamp(l1.z + l2.z, 0.0, 1.0));
+  float mDist = length(md);
+  float clearMask = clamp(max(l1.z, l2.z), 0.0, 1.0);
+  float mDrop = (1.0 - smoothstep(mRad * 0.72, mRad, mDist)) * step(0.62, ms) * (1.0 - clearMask);
+  float mRim = smoothstep(mRad * 0.55, mRad * 0.88, mDist) * (1.0 - smoothstep(mRad * 0.88, mRad * 1.06, mDist)) * step(0.62, ms) * (1.0 - clearMask);
 
-  vec2 rawNormal = l1.xy + l2.xy * 0.68 + (md / max(0.001, mRad)) * mDrop * 0.25;
-  vec2 offset = rawNormal * 0.045;
-  float dropAlpha = clamp(max(max(l1.z, l2.z * 0.82), mDrop * 0.42), 0.0, 1.0);
+  vec2 rawNormal = l1.xy + l2.xy * 0.75 + (md / max(0.001, mRad)) * mDrop * 0.7;
+  float dropMask = clamp(max(clearMask, mDrop), 0.0, 1.0);
+  float rimMask = clamp(max(max(l1.w, l2.w * 0.75), mRim * 0.7), 0.0, 1.0);
+  float trailClear = clamp(max(l1.w, l2.w) * (1.0 - dropMask), 0.0, 1.0);
   float normMag = length(rawNormal);
 
-  // Delicate optical caustic rim + tight upper-left specular glint
-  float caustic = smoothstep(0.18, 0.48, normMag) * dropAlpha * 0.55;
-  vec2 nDir = rawNormal / max(0.001, normMag);
-  float spec = pow(max(0.0, dot(nDir, normalize(vec2(-0.55, -0.82)))), 14.0) * dropAlpha;
-  float innerShade = smoothstep(0.0, 0.25, dropAlpha) * (1.0 - smoothstep(0.24, 0.50, normMag)) * 0.16;
+  // Real water-lens lighting: round glossy upper-left highlight bead + soft curved lower caustic crescent (zero pie-slice wedges!)
+  float topGlint = (1.0 - smoothstep(0.06, 0.34, length(rawNormal - vec2(-0.30, -0.36)))) * dropMask;
+  float botCaustic = (1.0 - smoothstep(0.10, 0.72, length(rawNormal - vec2(0.08, 0.54)))) * smoothstep(0.38, 0.92, normMag) * dropMask;
+  float outerBorder = smoothstep(0.68, 0.96, normMag) * dropMask;
 
   if (uHasBackdrop > 0.5) {
-    vec2 refrUv = clamp(uv + offset, vec2(0.002), vec2(0.998));
-    vec3 refrCol = texture(uBackdrop, refrUv).rgb;
-    vec3 tint = mix(vec3(0.90, 0.96, 1.0), uAccent, 0.18);
-    vec3 col = refrCol * (0.95 - innerShade) + tint * (caustic * 0.42 + spec * 0.92);
-    float a = dropAlpha * 0.78;
-    outColor = vec4(col * a, a);
+    // Steamy window blur outside drops; RAZOR-SHARP inverted refraction inside drops & clear wiped trail!
+    vec3 foggyBg = blurBackdrop(uv, 6.5) * 0.92 + mix(vec3(0.09, 0.13, 0.18), uAccent * 0.12, 0.35);
+    vec2 refrUv = clamp(uv - rawNormal * 0.095, vec2(0.002), vec2(0.998));
+    vec3 sharpDrop = texture(uBackdrop, refrUv).rgb;
+    vec3 clearTrail = texture(uBackdrop, uv).rgb;
+
+    vec3 dropCol = sharpDrop * (1.02 - outerBorder * 0.24)
+                 + mix(vec3(0.82, 0.94, 1.0), uAccent, 0.14) * botCaustic * 0.42
+                 + vec3(1.0) * topGlint * 0.95;
+
+    vec3 outRgb = mix(foggyBg, clearTrail, trailClear * 0.72);
+    outRgb = mix(outRgb, dropCol, dropMask);
+    float a = clamp(0.38 + dropMask * 0.58 + rimMask * 0.16, 0.0, 0.96);
+    outColor = vec4(outRgb * a, a);
   } else {
-    vec3 tint = mix(vec3(0.78, 0.90, 1.0), uAccent, 0.16);
-    vec3 col = tint * (0.24 + caustic * 0.72) + vec3(0.96, 0.99, 1.0) * spec * 1.15;
-    float a = clamp(dropAlpha * 0.34 + spec * 0.42, 0.0, 0.68);
-    outColor = vec4(col * a, a);
+    // No wallpaper loaded: crystal-clear dark-glass water droplets over blurred chat surface
+    vec3 glassRim = mix(vec3(0.76, 0.90, 1.0), uAccent, 0.16);
+    vec3 dropCol = vec3(0.02, 0.04, 0.07) * dropMask * 0.35
+                 + glassRim * (outerBorder * 0.38 + botCaustic * 0.55 + rimMask * 0.18)
+                 + vec3(0.98, 1.0, 1.0) * topGlint * 1.15;
+    float a = clamp(dropMask * 0.26 + outerBorder * 0.36 + botCaustic * 0.44 + topGlint * 0.85 + rimMask * 0.10, 0.0, 0.88);
+    outColor = vec4(dropCol * a, a);
   }
 }
 `;
@@ -501,7 +538,7 @@ export class FxRenderer {
     const scale = Math.max(0.25, density) * areaFactor;
 
     let count = 0;
-    if (mode === 'snow') count = Math.round(58 * scale);
+    if (mode === 'snow') count = Math.round(92 * scale);
     else if (mode === 'rain') count = Math.round(78 * scale);
     else if (mode === 'sakura') count = Math.round(34 * scale);
     else if (mode === 'autumn') count = Math.round(28 * scale);
@@ -510,7 +547,7 @@ export class FxRenderer {
     else if (mode === 'rain-glass') count = Math.round(36 * scale);
     else if (mode === 'aurora') count = 3; // 2D fallback ribbons
 
-    count = Math.max(mode === 'aurora' ? 3 : 8, Math.min(180, count));
+    count = Math.max(mode === 'aurora' ? 3 : 8, Math.min(220, count));
 
     const secHex = this.config.secondaryHex || '#6366f1';
     const sakuraColors = ['#fff2f7', '#ffd6e7', '#ffb3d1', '#ff94c2', '#f7b2cc'];
@@ -519,20 +556,20 @@ export class FxRenderer {
 
     for (let i = 0; i < count; i++) {
       if (mode === 'snow') {
-        // 3 macro DOF planes: far crisp dust, mid rotating 6-point stellar crystals, near rim-lit bokeh discs
+        // Balanced snow mix: 55% crisp small snow dots, 33% rotating 6-point snowflakes, 12% soft puffs (no hollow spheres!)
         const depth = Math.random();
-        const variant = depth < 0.52 ? 0 : depth < 0.84 ? 1 : 2;
-        const size = variant === 0 ? 1.0 + Math.random() * 1.1 : variant === 1 ? 3.2 + Math.random() * 2.4 : 6.0 + Math.random() * 4.5;
+        const variant = depth < 0.55 ? 0 : depth < 0.88 ? 1 : 2;
+        const size = variant === 0 ? 1.5 + Math.random() * 1.9 : variant === 1 ? 3.5 + Math.random() * 2.5 : 4.2 + Math.random() * 3.0;
         this.particles.push({
           x: Math.random() * this.width,
           y: Math.random() * this.height,
-          vx: (Math.random() - 0.5) * (10 + depth * 22),
-          vy: 18 + depth * 56,
+          vx: (Math.random() - 0.5) * (9 + depth * 18),
+          vy: 16 + depth * 46,
           size,
           rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 1.4,
+          vrot: (Math.random() - 0.5) * 1.1,
           phase: Math.random() * Math.PI * 2,
-          alpha: variant === 0 ? 0.32 + Math.random() * 0.28 : variant === 1 ? 0.68 + Math.random() * 0.28 : 0.26 + Math.random() * 0.18,
+          alpha: variant === 0 ? 0.58 + Math.random() * 0.34 : variant === 1 ? 0.72 + Math.random() * 0.24 : 0.20 + Math.random() * 0.16,
           color: variant === 2 ? '#e8f4ff' : i % 6 === 0 ? '#dbeafe' : '#f5faff',
           trail: depth,
           variant,
@@ -553,16 +590,17 @@ export class FxRenderer {
           trail: 0.6 + depth * 1.0,
         });
       } else if (mode === 'sakura') {
+        // Serene slow hanami drift
         this.particles.push({
           x: Math.random() * this.width,
           y: Math.random() * this.height,
-          vx: 14 + Math.random() * 24,
-          vy: 22 + Math.random() * 30,
+          vx: 5 + Math.random() * 10,
+          vy: 9 + Math.random() * 13,
           size: 5.5 + Math.random() * 6.8,
           rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 2.2,
+          vrot: (Math.random() - 0.5) * 0.9,
           phase: Math.random() * Math.PI * 2,
-          alpha: 0.70 + Math.random() * 0.26,
+          alpha: 0.72 + Math.random() * 0.24,
           color: sakuraColors[i % (i % 6 === 0 ? 5 : 4)],
           variant: i % 3,
         });
@@ -731,10 +769,15 @@ export class FxRenderer {
         ctx.save();
         ctx.globalAlpha = p.alpha;
         if (p.variant === 0) {
-          // Far crisp ice pinpoint
-          ctx.fillStyle = p.color;
+          // Small crisp drifting snow particle with gentle soft halo (like Antigravity snow!)
+          const r = p.size * 1.9;
+          const sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+          sg.addColorStop(0, '#ffffff');
+          sg.addColorStop(0.45, p.color);
+          sg.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = sg;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
           ctx.fill();
         } else if (p.variant === 1) {
           // Mid rotating 6-point dendritic snowflake crystal
@@ -761,12 +804,11 @@ export class FxRenderer {
           ctx.fillStyle = '#ffffff';
           ctx.beginPath(); ctx.arc(0, 0, 0.9, 0, Math.PI * 2); ctx.fill();
         } else {
-          // Near soft out-of-focus rim-lit snow bokeh disc
-          const r = p.size * 1.4;
-          const g = ctx.createRadialGradient(p.x, p.y, r * 0.2, p.x, p.y, r);
-          g.addColorStop(0, 'rgba(255,255,255,0.22)');
-          g.addColorStop(0.76, 'rgba(240,249,255,0.34)');
-          g.addColorStop(0.92, 'rgba(255,255,255,0.62)');
+          // Soft out-of-focus snow puff (pure Gaussian fade — no hollow bubble/sphere outline!)
+          const r = p.size * 1.6;
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+          g.addColorStop(0, 'rgba(255,255,255,0.68)');
+          g.addColorStop(0.42, 'rgba(232,244,255,0.28)');
           g.addColorStop(1, 'rgba(255,255,255,0)');
           ctx.fillStyle = g;
           ctx.beginPath();
@@ -808,12 +850,12 @@ export class FxRenderer {
       }
       ctx.restore();
     } else if (mode === 'sakura') {
-      // Coupled aerodynamic flutter + 3D edge-on roll squash + backface color differential + delicate vein
+      // Slow serene hanami flutter + 3D edge-on roll squash + backface shading + delicate vein
       for (const p of this.particles) {
-        const tumble = this.time * 1.9 + p.phase;
-        const slip = Math.sin(tumble) * 34;
+        const tumble = this.time * 0.95 + p.phase;
+        const slip = Math.sin(tumble) * 16;
         p.x += (p.vx + slip) * dt;
-        p.y += (p.vy * (0.72 + 0.28 * Math.abs(Math.cos(tumble)))) * dt;
+        p.y += (p.vy * (0.76 + 0.24 * Math.abs(Math.cos(tumble)))) * dt;
         p.rot += p.vrot * dt;
         if (p.y > this.height + 18 || p.x > this.width + 24) {
           p.y = -16;

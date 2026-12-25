@@ -88,6 +88,8 @@ export interface FxSettings {
   typingWave: boolean;
   chatEnterAnim: boolean;
   preferWorker: boolean;
+  autoMatchWallpaper: boolean;
+  autoRotateMinutes: number; // 0 = off
 }
 
 export interface AudioSettings {
@@ -479,6 +481,8 @@ export const DEFAULT_STATE: StudioState = {
     typingWave: true,
     chatEnterAnim: true,
     preferWorker: true,
+    autoMatchWallpaper: false,
+    autoRotateMinutes: 0,
   },
   audio: {
     mode: 'off',
@@ -720,6 +724,8 @@ export function sanitizeState(raw: unknown): StudioState {
       typingWave: typeof fxRaw.typingWave === 'boolean' ? fxRaw.typingWave : true,
       chatEnterAnim: typeof fxRaw.chatEnterAnim === 'boolean' ? fxRaw.chatEnterAnim : true,
       preferWorker: typeof fxRaw.preferWorker === 'boolean' ? fxRaw.preferWorker : true,
+      autoMatchWallpaper: typeof fxRaw.autoMatchWallpaper === 'boolean' ? fxRaw.autoMatchWallpaper : false,
+      autoRotateMinutes: typeof fxRaw.autoRotateMinutes === 'number' ? clamp(fxRaw.autoRotateMinutes, 0, 120) : 0,
     },
     audio: {
       mode: soundMode,
