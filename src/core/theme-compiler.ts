@@ -104,7 +104,7 @@ ${schemaVars}
   }
 
   /* Local WDS surface token overrides (never stomp global native modals/dialogs) */
-  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-empty="1"], [data-wa-studio-promo="1"], [data-wa-studio-side-host="1"] {
+  #app, #side, #main, #pane-side, [data-wa-studio-nav="1"], [data-wa-studio-clh="1"], [data-wa-studio-side-col="1"], [data-wa-studio-empty="1"], [data-wa-studio-promo="1"], [data-wa-studio-side-host="1"], [data-testid="intro-panel"] {
     --background-default: transparent !important;
     --background-default-hover: rgba(255, 255, 255, 0.06) !important;
     --panel-background: transparent !important;
@@ -119,7 +119,7 @@ ${schemaVars}
     --WDS-surface-default-alt: transparent !important;
     --WDS-surface-elevated-default: rgba(255, 255, 255, 0.05) !important;
     --WDS-surface-elevated-emphasized: transparent !important;
-    --WDS-surface-emphasized: rgba(255, 255, 255, 0.06) !important;
+    --WDS-surface-emphasized: transparent !important;
     --WDS-components-surface-nav-bar: transparent !important;
     --WDS-systems-chat-background-wallpaper: transparent !important;
     --WDS-systems-chat-background-wallpaper-RGB: 0, 0, 0 !important;
@@ -158,12 +158,13 @@ ${schemaVars}
   }
 
   [data-wa-studio-side-host="1"],
+  [data-wa-studio-side-col="1"],
   #app .two {
     background: transparent !important;
     background-color: transparent !important;
   }
 
-  /* Left Navigation Rail — clears ALL WDS nav-bar vars & nested inner wrappers so 0% opacity is truly clear! */
+  /* Left Navigation Rail — WA Web 2026 renamed it data-testid="chatlist-header", so target structural tag strictly! */
   [data-wa-studio-nav="1"],
   header[data-testid="chatlist-header-rail"],
   [data-testid="navbar-rail"],
@@ -171,6 +172,7 @@ ${schemaVars}
   #app nav,
   [data-wa-role="nav-rail"] {
     --WDS-components-surface-nav-bar: transparent !important;
+    --WDS-surface-emphasized: transparent !important;
     --navbar-background: transparent !important;
     --WDS-surface-default: transparent !important;
     --WDS-background-wash-plain: transparent !important;
@@ -191,6 +193,7 @@ ${schemaVars}
   [data-wa-studio-nav="1"] > nav,
   [data-wa-studio-nav="1"] div:not([role="button"]):not([aria-selected="true"]):not([aria-pressed="true"]):not(.rail-ico) {
     --WDS-components-surface-nav-bar: transparent !important;
+    --WDS-surface-emphasized: transparent !important;
     --navbar-background: transparent !important;
     background: transparent !important;
     background-color: transparent !important;
@@ -224,8 +227,10 @@ ${schemaVars}
                 background-color 320ms ease;
   }
 
+  /* "WhatsApp" Top Sidebar Header — lives OUTSIDE #side at y=0..64 in WA Web 2026! */
+  [data-wa-studio-clh="1"],
+  [data-testid="chat-list-header"],
   #side > header,
-  [data-testid="chatlist-header"],
   #side header {
     background: ${headerBg} !important;
     background-color: ${headerBg} !important;
@@ -236,15 +241,19 @@ ${schemaVars}
     outline: 0 none transparent !important;
     transition: background-color 240ms ease;
   }
-  #side > header div:not([role="button"]):not([role="menu"]),
-  [data-testid="chatlist-header"] div:not([role="button"]):not([role="menu"]) {
+  [data-wa-studio-clh="1"] header,
+  [data-wa-studio-clh="1"] div:not([role="button"]):not([role="menu"]),
+  [data-testid="chat-list-header"] div:not([role="button"]):not([role="menu"]),
+  #side > header div:not([role="button"]):not([role="menu"]) {
+    background: transparent !important;
     background-color: transparent !important;
     background-image: none !important;
   }
 
-  /* Keep inner chat list, search & promo wrappers transparent WITHOUT altering position/height/z-index! */
+  /* Keep inner chat list, search, filter pills row & promo wrappers transparent WITHOUT altering position/height/z-index! */
   #pane-side,
   [data-testid="chat-list"],
+  [data-testid="chat_list_filters_row"],
   #side > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header),
   #side > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header) > div,
   #pane-side > div,
@@ -387,6 +396,7 @@ ${schemaVars}
     position: relative !important;
     overflow: hidden !important;
     background: ${hasChatMedia ? 'transparent' : hexToRgba(t.incomingBg, 0.35)} !important;
+    background-color: ${hasChatMedia ? 'transparent' : hexToRgba(t.incomingBg, 0.35)} !important;
     isolation: isolate;
   }
 
@@ -410,6 +420,7 @@ ${schemaVars}
   }
 
   #main > div:not(.wa-studio-media-layer):not(.wa-studio-fx-canvas):not(header):not(footer),
+  #main [data-testid="conversation-panel-file-drop-surface"],
   #main [data-testid="conversation-panel-body"],
   #main [data-testid="conversation-panel-messages"],
   #main [role="application"],
@@ -555,7 +566,8 @@ ${schemaVars}
     padding: 8px 14px 12px !important;
   }
 
-  #main footer > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) {
+  #main [data-wa-studio-compose-pill="1"],
+  #main footer > div:not(.wa-studio-fx-frame):not(.wa-studio-cap):not(:has([data-wa-studio-compose-pill])) {
     box-sizing: border-box !important;
     background: ${composeBg} !important;
     background-color: ${composeBg} !important;
@@ -570,20 +582,34 @@ ${schemaVars}
     overflow: visible !important;
     transition: background-color 320ms ease, border-color 220ms ease, box-shadow 220ms ease;
   }
+  #main footer > div:has([data-wa-studio-compose-pill]),
+  #main footer [data-testid="compose-box"],
+  #main footer [data-testid="compose-box"] > div,
+  #main footer .copyable-area {
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 none transparent !important;
+    box-shadow: none !important;
+    outline: 0 none transparent !important;
+  }
 
-  #main footer > div > :not(.wa-studio-fx-frame):not(.wa-studio-cap) {
+  #main [data-wa-studio-compose-pill="1"] > :not(.wa-studio-fx-frame):not(.wa-studio-cap),
+  #main footer > div:not(:has([data-wa-studio-compose-pill])) > :not(.wa-studio-fx-frame):not(.wa-studio-cap) {
     position: relative;
     z-index: 2;
   }
 
-  #main footer > div:focus-within {
+  #main [data-wa-studio-compose-pill="1"]:focus-within,
+  #main footer > div:not(:has([data-wa-studio-compose-pill])):focus-within {
     border-color: ${hexToRgba(t.accent, 0.62)} !important;
     box-shadow: 0 0 0 2px ${hexToRgba(t.accent, 0.16)}, 0 10px 30px rgba(0, 0, 0, 0.30) !important;
   }
 
-  /* Strip ALL nested borders/outlines inside compose capsule (excluding WA Studio FX frame & caps!) */
-  #main footer > div > div:not(.wa-studio-fx-frame):not(.wa-studio-cap),
-  #main footer > div > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) div,
+  /* Strip ALL nested borders/outlines inside compose capsule (excluding WA Studio FX frame, its descendants & caps!) */
+  #main [data-wa-studio-compose-pill="1"] > div:not(.wa-studio-fx-frame):not(.wa-studio-cap),
+  #main [data-wa-studio-compose-pill="1"] > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) div,
+  #main footer > div:not(:has([data-wa-studio-compose-pill])) > div:not(.wa-studio-fx-frame):not(.wa-studio-cap),
+  #main footer > div:not(:has([data-wa-studio-compose-pill])) > div:not(.wa-studio-fx-frame):not(.wa-studio-cap) div,
   #main footer [contenteditable="true"],
   #main footer [data-testid="conversation-compose-box-input"],
   #main footer input,
@@ -1249,7 +1275,7 @@ export class ThemeCompiler {
   }
 
   triggerSendPulse(): void {
-    const pill = document.querySelector('#main footer > div');
+    const pill = document.querySelector('[data-wa-studio-compose-pill="1"]') || document.querySelector('#main footer > div');
     if (!pill) return;
     pill.classList.remove('wa-studio-send-pulse');
     void (pill as HTMLElement).offsetWidth;

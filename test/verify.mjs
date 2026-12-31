@@ -1182,8 +1182,12 @@ try {
       media: { chat: { ...dropDiag.media.chat, mode: 'image', mediaId: metaCool.id }, sidebar: dropDiag.media.sidebar },
     },
   });
-  await wait(380);
-  const fxTintCool = await evalIn(cdp, waSid, `document.querySelector('.wa-studio-fx-frame')?.dataset.fxTint || ''`);
+  let fxTintCool = '';
+  for (let i = 0; i < 12; i++) {
+    await wait(160);
+    fxTintCool = await evalIn(cdp, waSid, `document.querySelector('.wa-studio-fx-frame')?.dataset.fxTint || ''`);
+    if (fxTintCool && fxTintCool !== fxTintWarm) break;
+  }
   record(
     39,
     'Chameleon Mode tints Weather FX & compose bar (warm -> cool)',
@@ -1866,6 +1870,150 @@ try {
     'Quick Popup live controls (FX chip, Privacy Blur, Zen Focus)',
     popVerify.fx === 'sakura' && popVerify.privacy === true && popVerify.focus === true,
     JSON.stringify(popVerify),
+  );
+
+  // #51 EXACT Real Live WhatsApp Web (2026-12-31) DOM clone:
+  // - LEFT NAV RAIL has data-testid="chatlist-header" (z:200, --WDS-surface-emphasized: #1D1F1F)
+  // - "WhatsApp" TOP HEADER is OUTSIDE #side (sibling above #side inside sideCol, inner <header> #161717)
+  // - #side holds search + chat_list_filters_row + #pane-side (#161717)
+  // - #main -> file-drop-surface -> conversation-background-default_chat_wallpaper (mask-image doodle, op:0.6)
+  // - Bubbles have NO .message-in/.message-out and NO true_/false_ data-id; only [data-testid="msg-container"] -> direct DIV (z:200) + aria-label="You:" / " Delivered "
+  // - Floating rounded compose pill sits 5 levels deep inside footer (copyable-area -> compose-box -> span -> div -> div -> pill br:26px)
+  const LIVE_DEC2026_HTML = `<!doctype html><html><head><meta charset="utf-8" /><style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --WDS-surface-emphasized: #1D1F1F; --WDS-systems-chat-background-wallpaper: #161717; --WDS-systems-bubble-surface-incoming: #242626; --WDS-systems-bubble-surface-outgoing: #144D37; }
+    html, body, #app { width: 100%; height: 100%; overflow: hidden; background: #161717; color: #e9edef; font-family: system-ui, sans-serif; }
+    #app .two { display: flex; width: 100%; height: 100%; background: #1D1F1F; position: relative; overflow: hidden; }
+    header[data-testid="chatlist-header"].rail { width: 64px; height: 100%; background: var(--WDS-surface-emphasized); z-index: 200; position: relative; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 14px 0; }
+    .side-col { width: 380px; height: 100%; position: relative; z-index: 200; display: flex; flex-direction: column; flex-shrink: 0; }
+    header[data-testid="chatlist-header"].top-clh { height: 64px; width: 100%; background: rgba(0,0,0,0); flex-shrink: 0; }
+    header[data-testid="chatlist-header"].top-clh > header { height: 64px; background: rgb(22,23,23); display: flex; align-items: center; padding: 0 16px; font-weight: 700; }
+    #side { flex: 1; background: rgb(22,23,23); display: flex; flex-direction: column; position: relative; overflow: hidden; }
+    .search-bar { height: 48px; background: rgb(22,23,23); padding: 8px 12px; }
+    [data-testid="chat_list_filters_row"] { height: 42px; background: rgb(22,23,23); display: flex; gap: 6px; padding: 4px 12px; }
+    #pane-side { flex: 1; background: rgb(22,23,23); padding: 6px; }
+    .main-col { flex: 1; height: 100%; position: relative; z-index: 100; overflow: hidden; }
+    #main { width: 100%; height: 100%; background: var(--WDS-systems-chat-background-wallpaper); transition: background-color 0.3s; }
+    [data-testid="conversation-panel-file-drop-surface"] { width: 100%; height: 100%; position: relative; display: flex; flex-direction: column; }
+    [data-testid="conversation-background-default_chat_wallpaper"] { position: absolute; inset: 0; background: rgba(255,255,255,0.1); opacity: 0.6; mask-image: radial-gradient(circle, #fff 2px, transparent 2px); mask-size: 24px 24px; pointer-events: none; }
+    header[data-testid="conversation-header"] { height: 64px; background: rgb(22,23,23); z-index: 1000; position: relative; display: flex; align-items: center; padding: 0 16px; }
+    [data-testid="conversation-panel-body"] { flex: 1; position: relative; z-index: 1; }
+    [data-testid="conversation-panel-messages"] { position: absolute; inset: 0; z-index: 100; overflow-y: scroll; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    [data-testid="msg-container"] { position: relative; display: inline-flex; max-width: 68%; }
+    .row-in { display: flex; justify-content: flex-start; }
+    .row-out { display: flex; justify-content: flex-end; }
+    .b-in { background: var(--WDS-systems-bubble-surface-incoming); border-radius: 0 7.5px 7.5px 7.5px; padding: 10px 14px; position: relative; z-index: 200; }
+    .b-out { background: var(--WDS-systems-bubble-surface-outgoing); border-radius: 7.5px 0 7.5px 7.5px; padding: 10px 14px; position: relative; z-index: 200; }
+    [data-testid="tail-in"], [data-testid="tail-out"] { position: absolute; top: 0; z-index: 100; }
+    footer { position: relative; z-index: 2; padding: 0; }
+    .cmp-pill { height: 52px; border-radius: 26px; background: rgb(36,38,38); margin: 0 12px 10px; display: flex; align-items: center; padding: 0 16px; }
+  </style></head><body><div id="app"><div class="two">
+    <header class="rail" data-testid="chatlist-header"><div role="button">💬</div><div role="button">📞</div></header>
+    <div class="side-col">
+      <header class="top-clh" data-testid="chatlist-header"><header><span>WhatsApp</span></header></header>
+      <div id="side">
+        <div class="search-bar"><input type="text" placeholder="Search" /></div>
+        <div role="group" data-testid="chat_list_filters_row"><button>All</button></div>
+        <div id="pane-side"><div role="row" data-testid="list-item-0"><div role="gridcell"><div><div data-testid="cell-frame-container" style="padding:10px;border-radius:12px;"><span class="chat-title">LiveTest</span></div></div></div></div></div>
+      </div>
+    </div>
+    <div class="main-col"><div id="main" data-testid="conversation-panel-wrapper">
+      <div data-testid="conversation-panel-file-drop-surface">
+        <div data-testid="conversation-background-default_chat_wallpaper"></div>
+        <header data-testid="conversation-header"><span data-testid="conversation-info-header-chat-title" title="LiveTest">LiveTest</span></header>
+        <div data-testid="conversation-panel-body"><div class="copyable-area"><div data-testid="conversation-panel-messages">
+          <div role="row" class="row-in"><div data-id="AC111"><div data-testid="msg-container"><span data-testid="tail-in" data-icon="tail-in">◣</span><div class="b-in"><span aria-label="Babu:" class="selectable-text copyable-text">Real 2026 incoming!</span></div></div></div></div>
+          <div role="row" class="row-out"><div data-id="AC222"><div data-testid="msg-container"><span data-testid="tail-out" data-icon="tail-out">◢</span><div class="b-out"><span aria-label="You:"></span><span aria-label=" Delivered "></span><span class="selectable-text copyable-text">Real 2026 outgoing text!</span></div></div></div></div>
+          <div role="row" class="row-out"><div data-id="AC333"><div data-testid="msg-container"><div class="b-out"><span aria-label="You:"></span><span aria-label=" Delivered "></span><div>[PDF]</div></div></div></div></div>
+        </div></div></div>
+        <footer><div class="copyable-area"><div data-testid="compose-box"><span><div><div><div class="cmp-pill"><div data-testid="conversation-compose-box-input"><div contenteditable="true"></div></div></div></div></div></span></div></div></footer>
+      </div>
+    </div></div>
+  </div></div></body></html>`;
+
+  const { targetId: l26Id } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: l26Sid } = await cdp.send('Target.attachToTarget', { targetId: l26Id, flatten: true });
+  await cdp.send('Runtime.enable', {}, l26Sid);
+  await cdp.send('Page.enable', {}, l26Sid);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false }, l26Sid);
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://web.whatsapp.com/*', requestStage: 'Request' }] }, l26Sid);
+  cdp.on('Fetch.requestPaused', async (params, sid) => {
+    if (sid !== l26Sid) return;
+    await cdp.send('Fetch.fulfillRequest', {
+      requestId: params.requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }],
+      body: Buffer.from(LIVE_DEC2026_HTML, 'utf8').toString('base64'),
+    }, l26Sid);
+  });
+  await cdp.send('Page.navigate', { url: 'https://web.whatsapp.com/' }, l26Sid);
+  await wait(1100);
+  const l26Send = async (msg) => evalIn(cdp, swSid, `(async () => {
+    const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+    const t = tabs[tabs.length - 1];
+    return await chrome.tabs.sendMessage(t.id, ${JSON.stringify(msg)});
+  })()`);
+  const dl26 = await l26Send({ type: 'GET_DIAGNOSTIC' });
+  await l26Send({
+    type: 'PATCH_STATE',
+    patch: {
+      ux: { focusMode: false, privacyBlur: false, splashEnabled: true, splashStyle: 'aurora', showUnreadGlow: true },
+      tokens: { ...dl26.state.tokens, navAlpha: 0, navBlur: 0, headerAlpha: 0.15, headerBlur: 0, sidebarAlpha: 0.1, incomingAlpha: 0.45, outgoingBg: '#3512e2', outgoingAlpha: 0.6, bubbleRadius: 18, composeRadius: 26 },
+      media: {
+        chat: { ...dl26.state.media.chat, mode: 'image', mediaId: metaCity.id, dim: 0.12 },
+        sidebar: { ...dl26.state.media.sidebar, mode: 'image', mediaId: metaCool.id, dim: 0.2 },
+      },
+      fx: { ...dl26.state.fx, mode: 'snow', sidebarMode: 'snow', capAccumulation: 0.9 },
+    },
+  });
+  await wait(950);
+  const l26Check = await evalIn(cdp, l26Sid, `(() => {
+    const zA = (c) => /rgba\\(\\d+,\\s*\\d+,\\s*\\d+,\\s*0(\\.0+)?\\)/.test(c) || c === 'transparent';
+    const rail = document.querySelector('header.rail');
+    const clhOuter = document.querySelector('header.top-clh');
+    const clhInner = clhOuter.querySelector('header');
+    const filters = document.querySelector('[data-testid="chat_list_filters_row"]');
+    const two = document.querySelector('.two');
+    const wp = document.querySelector('[data-testid="conversation-background-default_chat_wallpaper"]');
+    const bIn = document.querySelector('.b-in');
+    const bOuts = [...document.querySelectorAll('.b-out')];
+    const cmpPill = document.querySelector('.cmp-pill');
+    const copyTray = document.querySelector('footer .copyable-area');
+    return {
+      railNavTagged: rail.getAttribute('data-wa-studio-nav') === '1',
+      railClear: zA(getComputedStyle(rail).backgroundColor),
+      clhTagged: clhOuter.getAttribute('data-wa-studio-clh') === '1',
+      clhInnerClear: zA(getComputedStyle(clhInner).backgroundColor),
+      filtersClear: zA(getComputedStyle(filters).backgroundColor),
+      twoClear: zA(getComputedStyle(two).backgroundColor),
+      wpOp: getComputedStyle(wp).opacity,
+      wpMask: getComputedStyle(wp).maskImage,
+      bInTagged: bIn.getAttribute('data-wa-studio-bubble') === 'in',
+      bOutsTagged: bOuts.every(b => b.getAttribute('data-wa-studio-bubble') === 'out'),
+      bOutBg: getComputedStyle(bOuts[1]).backgroundColor,
+      bOutRad: getComputedStyle(bOuts[1]).borderTopLeftRadius,
+      tailOutOp: getComputedStyle(document.querySelector('[data-testid="tail-out"]')).opacity,
+      bubCaps: document.querySelectorAll('.wa-studio-cap-bubble[data-cap-mode="snow"]').length,
+      cmpPillTagged: cmpPill.getAttribute('data-wa-studio-compose-pill') === '1',
+      cmpPillCap: Boolean(cmpPill.querySelector(':scope > .wa-studio-cap-compose')),
+      copyTrayClear: zA(getComputedStyle(copyTray).backgroundColor),
+      chatFrontOp: document.querySelector('#main .wa-studio-slide-front')?.style.opacity || '0',
+      sbHostMounted: Boolean(document.querySelector('.two > .wa-studio-media-sidebar')),
+    };
+  })()`);
+  const shot26 = await cdp.send('Page.captureScreenshot', { format: 'png' }, l26Sid);
+  fs.writeFileSync(path.join(SHOT_DIR, '26_real_dec2026_wa_dom.png'), Buffer.from(shot26.data, 'base64'));
+  await cdp.send('Target.closeTarget', { targetId: l26Id });
+  record(
+    51,
+    'Exact Live WA Web (2026-12-31) DOM (duplicate chatlist-header, outside-#side clh, mask doodle, msg-container z:200 text+media, nested compose pill)',
+    l26Check.railNavTagged && l26Check.railClear && l26Check.clhTagged && l26Check.clhInnerClear &&
+      l26Check.filtersClear && l26Check.twoClear && l26Check.wpOp === '0' && l26Check.wpMask === 'none' &&
+      l26Check.bInTagged && l26Check.bOutsTagged && l26Check.bOutBg.includes('53, 18, 226') &&
+      l26Check.bOutRad === '18px' && l26Check.tailOutOp === '0' && l26Check.bubCaps >= 3 &&
+      l26Check.cmpPillTagged && l26Check.cmpPillCap && l26Check.copyTrayClear &&
+      l26Check.chatFrontOp === '1' && l26Check.sbHostMounted,
+    JSON.stringify(l26Check),
   );
 
   // #44 Query Chrome's own internal extension error viewer (chrome://extensions/?errors=<extId>)

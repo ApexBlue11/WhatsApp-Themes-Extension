@@ -381,7 +381,7 @@ export class UiOverlayManager {
     } else if (target.closest('[data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="navbar-rail"], [data-testid="chatlist-nav"], #app nav')) {
       label = 'Left Nav Rail';
       bgKey = 'navBg'; alphaKey = 'navAlpha'; blurKey = 'navBlur';
-    } else if (target.closest('#side > header, #side header')) {
+    } else if (target.closest('[data-wa-studio-clh="1"], #side > header, #side header')) {
       label = 'Sidebar Header';
       bgKey = 'headerBg'; alphaKey = 'headerAlpha'; blurKey = 'headerBlur';
     } else if (target.closest('#side')) {
@@ -698,7 +698,7 @@ export class UiOverlayManager {
       const el = document.elementFromPoint(e.clientX, e.clientY);
       if (!el || el.closest('.was-popover, .was-inspect-banner')) return;
       const target =
-        el.closest('#main footer > div, #main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"], #main .message-in > div, #main .message-out > div, #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
+        el.closest('[data-wa-studio-compose-pill="1"], #main footer > div, #main [data-wa-studio-bubble="in"], #main [data-wa-studio-bubble="out"], #main .message-in > div, #main .message-out > div, #main > header, [data-wa-studio-clh="1"], #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row') || el;
       const r = target.getBoundingClientRect();
       this.inspectHoverBox.style.left = `${r.left}px`;
       this.inspectHoverBox.style.top = `${r.top}px`;
@@ -713,7 +713,7 @@ export class UiOverlayManager {
       e.preventDefault();
       e.stopPropagation();
       const target =
-        el.closest('#main footer, #main [data-wa-studio-msg="in"], #main [data-wa-studio-msg="out"], #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
+        el.closest('#main footer, #main [data-wa-studio-msg="in"], #main [data-wa-studio-msg="out"], #main .message-in, #main .message-out, #main [data-msg-dir], #main > header, [data-wa-studio-clh="1"], #side > header, [data-wa-studio-nav="1"], header[data-testid="chatlist-header-rail"], [data-testid="chatlist-nav"], #pane-side [data-testid="cell-frame-container"], #pane-side [role="listitem"], #pane-side [role="row"], #pane-side .chat-row, #side') || el;
       this.openSurfacePopover(target);
     }, true);
 

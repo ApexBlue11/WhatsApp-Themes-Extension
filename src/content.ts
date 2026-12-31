@@ -512,6 +512,7 @@ function bindPageEvents(): void {
       } else if (store.getState().enabled) {
         const mainEl = selectors.query('main') as HTMLElement | null;
         if (mainEl) {
+          selectors.tagStructuralRegions();
           lastBubbleTagCount = tagMessageBubbles(mainEl);
           tagNativeDoodleLayers(mainEl);
           themeCompiler.syncInlineBubbleStyles(eff.tokens, true);

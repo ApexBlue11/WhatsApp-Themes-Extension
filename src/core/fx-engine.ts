@@ -670,7 +670,7 @@ export class FxEngine {
   }
 
   syncComposeAtmosphere(mode: FxMode, intensity: number, enabled = true, accentHex = '#38d9a9', secondaryHex = '#6366f1'): void {
-    const composePill = document.querySelector('#main footer > div') as HTMLElement | null;
+    const composePill = (document.querySelector('[data-wa-studio-compose-pill="1"]') || document.querySelector('#main footer > div')) as HTMLElement | null;
     if (!enabled || !composePill || mode === 'off' || intensity <= 0.03) {
       this.clearComposeFrame();
       return;
@@ -858,7 +858,7 @@ export class FxEngine {
       attachCap(b, 'wa-studio-cap-bubble', false);
     });
 
-    const composePill = document.querySelector('#main footer > div');
+    const composePill = document.querySelector('[data-wa-studio-compose-pill="1"]') || document.querySelector('#main footer > div');
     if (composePill) {
       attachCap(composePill, 'wa-studio-cap-compose', true);
     }
